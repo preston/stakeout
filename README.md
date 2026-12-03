@@ -22,7 +22,7 @@ npm workspaces under one lockfile. Use Node 26, npm 12, Docker, and Docker Compo
 npm ci
 cp server/.env.example server/.env
 cp ui/.env.example ui/.env
-npm run docker:up
+docker compose -f docker-compose.development.yml up -d --wait
 npm run db:migrate
 ```
 
@@ -39,7 +39,7 @@ Open [localhost:4200](http://localhost:4200). API on 3000. Dev login: `stakeout`
 Or run everything in Docker:
 
 ```sh
-npm run docker:up:full
+docker compose -f docker-compose.full.yml up -d --build --wait
 ```
 
 ## Commands
@@ -52,8 +52,8 @@ npm run docker:up:full
 | `npm run db:migrate:dev` | Create a new migration |
 | `npm run db:catalogs` | Refresh migration catalogs (commit with the SQL) |
 | `npm run db:seed` | Example dashboards/services |
-| `npm run docker:up` / `down` | Dev Postgres + Browserless |
-| `npm run docker:up:full` / `down:full` | Full local stack |
+| `docker compose -f docker-compose.development.yml up -d --wait` / `down` | Dev Postgres + Browserless |
+| `docker compose -f docker-compose.full.yml up -d --build --wait` / `down` | Full local stack |
 
 After adding a migration, run `db:migrate:dev` then `db:catalogs`, and commit both. Don't edit deployed migrations.
 

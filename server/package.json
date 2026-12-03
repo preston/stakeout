@@ -34,8 +34,7 @@
     "express-rate-limit": "^8.7.5",
     "pg": "^8.23.1",
     "prisma": "7.10.1",
-    "sharp": "^0.35.6",
-    "undici": "^8.14.0"
+    "sharp": "^0.35.6"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",

@@ -9,7 +9,6 @@
 **/.DS_Store
 .git
 .vscode
-server-old
 server/test
 ui/src/assets/configuration.js
 doc

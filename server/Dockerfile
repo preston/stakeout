@@ -28,7 +28,6 @@ COPY --from=builder /app/server/dist ./server/dist
 # Node 26 also runs the source-based administrative and Prisma seed commands.
 COPY --from=builder /app/server/src ./server/src
 COPY --from=builder /app/server/prisma ./server/prisma
-COPY --from=builder /app/server/bin ./server/bin
 WORKDIR /app/server
 EXPOSE 3000
 CMD ["node", "dist/index.js"]
