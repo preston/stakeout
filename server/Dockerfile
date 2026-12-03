@@ -10,7 +10,7 @@ RUN npm ci --ignore-scripts --workspace=@stakeout/core --workspace=@stakeout/ser
 COPY core ./core
 COPY server ./server
 ENV STAKEOUT_SERVER_DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build
-RUN npm run build:core && npm run build:server \
+RUN npm run build --workspace=@stakeout/core && npm run build --workspace=@stakeout/server \
     && npm prune --omit=dev --ignore-scripts --workspace=@stakeout/core --workspace=@stakeout/server --include-workspace-root \
     && mkdir -p server/node_modules
 

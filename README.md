@@ -24,7 +24,6 @@ cp server/.env.example server/.env
 cp ui/.env.example ui/.env
 npm run docker:up
 npm run db:migrate
-npm run build:core
 ```
 
 In separate terminals:

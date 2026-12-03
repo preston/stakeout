@@ -7,16 +7,17 @@
   },
   "scripts": {
     "build": "prisma generate && tsc -p tsconfig.json",
-    "dev": "node --watch --env-file-if-exists=.env src/index.ts",
+    "watch": "node --watch --env-file-if-exists=.env src/index.ts",
     "start": "node --env-file-if-exists=.env dist/index.js",
     "worker": "node --env-file-if-exists=.env dist/worker.js",
-    "worker:dev": "node --watch --env-file-if-exists=.env src/worker.ts",
+    "worker:watch": "node --watch --env-file-if-exists=.env src/worker.ts",
     "test": "node --test --test-concurrency=1 test/*.test.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:generate": "prisma generate",
     "db:migrate": "node --env-file-if-exists=.env src/bootstrap.ts",
     "db:migrate:dev": "prisma migrate dev",
     "db:seed": "node --env-file-if-exists=.env prisma/seed.ts",
+    "postinstall": "prisma generate",
     "check:1-minute": "node --env-file-if-exists=.env src/cli.ts check 1",
     "check:5-minutes": "node --env-file-if-exists=.env src/cli.ts check 5",
     "verify:chrome": "node --env-file-if-exists=.env src/cli.ts verify chrome",
@@ -30,17 +31,17 @@
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "express": "^5.3.0",
-    "express-rate-limit": "^8.7.1",
+    "express-rate-limit": "^8.7.5",
     "pg": "^8.23.1",
     "prisma": "7.10.1",
-    "sharp": "^0.35.5",
-    "undici": "^8.11.2"
+    "sharp": "^0.35.6",
+    "undici": "^8.14.0"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
-    "@types/node": "^26.6.5",
+    "@types/node": "^26.6.11",
     "@types/pg": "^8",
     "typescript": "<7"
   }

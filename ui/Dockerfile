@@ -1,5 +1,5 @@
 # Build from the repository root: docker build -f ui/Dockerfile .
-FROM node:26-trixie-slim AS builder
+FROM node:26-alpine AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
 COPY core/package.json ./core/
@@ -8,7 +8,7 @@ COPY ui/package.json ./ui/
 RUN npm ci --ignore-scripts --workspace=@stakeout/core --workspace=@stakeout/ui --include-workspace-root
 COPY core ./core
 COPY ui ./ui
-RUN npm run build:core && npm run build:ui
+RUN npm run build --workspace=@stakeout/core && npm run build --workspace=@stakeout/ui
 
 FROM nginx:stable-alpine
 RUN apk add --no-cache jq
