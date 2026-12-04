@@ -17,7 +17,9 @@ import { evaluateAlert } from '../src/alerts/evaluate.ts';
 
 const run = promisify(execFile);
 const LAST_RAILS_VERSION = '20260204200000'; // Historical migration fixture only.
-const names = [BASELINE, '20261019000100_retire_rails', '20261019000200_service_check_jobs', '20261019000300_screenshot_previews', '20261019000400_users_and_prisma_names', '20261019000500_availability_history', '20261019000600_requested_availability_checks', '20261203140000_alerts_public_assertions', '20261203180000_sso_rbac_scim', '20261203200000_server_jobs', '20261204000000_audit_remediation'];
+const AUDIT_MIGRATION = '20261204000000_audit_remediation';
+const APPLIED_AUDIT_CHECKSUM = '2bc5bd56a6e99d2adda18dd5029ee36df786df45909664ac230ae12bd332fb05';
+const names = [BASELINE, '20261019000100_retire_rails', '20261019000200_service_check_jobs', '20261019000300_screenshot_previews', '20261019000400_users_and_prisma_names', '20261019000500_availability_history', '20261019000600_requested_availability_checks', '20261203140000_alerts_public_assertions', '20261203180000_sso_rbac_scim', '20261203200000_server_jobs', AUDIT_MIGRATION, '20261204010000_alert_delivery_and_incident_upgrade'];
 const migrationSql = (name: string) => readFile(join(SERVER_ROOT, 'prisma/migrations', name, 'migration.sql'), 'utf8');
 async function clientFor<T>(url: string, fn: (client: Client) => Promise<T>): Promise<T> {
   const client = new Client({ connectionString: url, options: '-c timezone=UTC' });
@@ -38,12 +40,12 @@ async function resolve(url: string, name: string): Promise<void> {
   });
 }
 
-/** Recreate the exact managed development prefix without changing shipped SQL. */
+/** Recreate the ten-migration development prefix before audit remediation. */
 async function currentDevelopmentDatabase(url: string): Promise<void> {
   await clientFor(url, async client => { await client.query(await migrationSql(BASELINE)); });
   await resolve(url, BASELINE);
   await clientFor(url, async client => {
-    for (const name of names.slice(1, -1)) {
+    for (const name of names.slice(1, names.indexOf(AUDIT_MIGRATION))) {
       const sql = await migrationSql(name);
       await client.query(sql);
       await client.query(`INSERT INTO _prisma_migrations(id,checksum,migration_name,started_at,finished_at,applied_steps_count)
@@ -289,6 +291,107 @@ test('current Prisma development schema upgrades forward preserving users, histo
   });
 });
 
+test('the applied audit migration keeps its original checksum', async () => {
+  assert.equal(createHash('sha256').update(await migrationSql(AUDIT_MIGRATION)).digest('hex'), APPLIED_AUDIT_CHECKSUM,
+    'changes after this applied migration belong in a new forward migration');
+});
+
+test('the original audit schema upgrades forward without rewriting history or existing incidents', { timeout: 180_000 }, async () => {
+  await withPostgres(async url => {
+    await currentDevelopmentDatabase(url);
+    const originalSql = await migrationSql(AUDIT_MIGRATION);
+    assert.equal(createHash('sha256').update(originalSql).digest('hex'), APPLIED_AUDIT_CHECKSUM);
+    const dashboardId = '10000000-0000-4000-8000-000000000001';
+    const legacyService = '20000000-0000-4000-8000-000000000001';
+    const validService = '20000000-0000-4000-8000-000000000002';
+    const inactiveService = '20000000-0000-4000-8000-000000000003';
+    const recoveredService = '20000000-0000-4000-8000-000000000004';
+    const validIncident = '50000000-0000-4000-8000-000000000001';
+    const previousIncident = '50000000-0000-4000-8000-000000000002';
+    const deliveryId = '70000000-0000-4000-8000-000000000001';
+    let originalLedger: unknown;
+    let retainedData: unknown;
+    const snapshot = async (client: Client) => {
+      const result: Record<string, unknown> = {};
+      for (const table of ['Dashboard', 'User', 'Session', 'ServiceConfiguration', 'AvailabilityInterval', 'PerformanceAggregate',
+        'ServiceCheckJob', 'ServerJob', 'AlertDestination', 'DashboardAlertDestination', 'AlertEvent', 'AlertDelivery', 'WorkerRuntime', 'SsoLinkAttempt']) {
+        result[table] = (await client.query(`SELECT jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text) AS rows FROM "${table}" t`)).rows[0].rows;
+      }
+      result.Service = (await client.query(`SELECT jsonb_agg(to_jsonb(s) - 'alertIncidentId' - 'failureScreenshotRequestedIncidentId' ORDER BY id) AS rows FROM "Service" s`)).rows[0].rows;
+      return result;
+    };
+    await clientFor(url, async client => {
+      await client.query(originalSql);
+      await client.query(`INSERT INTO _prisma_migrations(id,checksum,migration_name,started_at,finished_at,applied_steps_count)
+        VALUES($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)`, [randomUUID(), APPLIED_AUDIT_CHECKSUM, AUDIT_MIGRATION]);
+      await client.query(`INSERT INTO "Dashboard"(id,name,"createdAt","updatedAt") VALUES
+        ($1,'Original audit deployment',now(),now())`,[dashboardId]);
+      await client.query(`INSERT INTO "Service"(id,"dashboardId",name,host,http,"createdAt","updatedAt","alertActive","alertFailureStreak","alertIncidentId","failureScreenshotRequestedIncidentId","failureScreenshotIncidentId","failureScreenshot","failureScreenshotHash","httpScreenshot","httpScreenshotHash") VALUES
+        ($2,$1,'Legacy active','localhost',true,now(),now(),true,3,NULL,NULL,NULL,decode('abcd','hex'),repeat('a',64),decode('0102ff','hex'),repeat('b',64)),
+        ($3,$1,'Valid active','localhost',true,now(),now(),true,2,$6,$6,$7,decode('cdef','hex'),repeat('c',64),NULL,NULL),
+        ($4,$1,'Inactive','localhost',true,now(),now(),false,0,NULL,NULL,NULL,decode('0102','hex'),repeat('d',64),NULL,NULL),
+        ($5,$1,'Recovered','localhost',true,now(),now(),false,0,$7,NULL,$7,decode('0304','hex'),repeat('e',64),NULL,NULL)`,
+      [dashboardId,legacyService,validService,inactiveService,recoveredService,validIncident,previousIncident]);
+      await client.query(`INSERT INTO "User"(id,username,"displayName","updatedAt","scimManaged","scimUsername","scimExternalId")
+        VALUES('30000000-0000-4000-8000-000000000001','retained-audit-user','Retained audit user',now(),true,'RetainedAudit','immutable-audit');
+        INSERT INTO "Session"(id,"userId","tokenHash","csrfToken","expiresAt")
+        VALUES('35000000-0000-4000-8000-000000000001','30000000-0000-4000-8000-000000000001',repeat('1',64),repeat('2',64),now()+interval '1 day');
+        INSERT INTO "ServiceConfiguration"(id,"serviceId",revision,host,port,http,https,"httpPath")
+        VALUES('40000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001',1,'localhost',0,true,false,'');
+        INSERT INTO "AvailabilityInterval"("serviceId","configurationId","startedAt","endedAt","lastObservedAt",state,"httpState","httpStatus")
+        VALUES('20000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001',now()-interval '2 hours',now()-interval '1 hour',now()-interval '1 hour','up','up',200);
+        INSERT INTO "PerformanceAggregate"("serviceId",resolution,"bucketStart","httpCount","httpResponseCount","httpDurationSum")
+        VALUES('20000000-0000-4000-8000-000000000001','hour',date_trunc('hour',now())-interval '1 hour',60,60,120);
+        INSERT INTO "ServiceCheckJob"("serviceId",kind,status,"lockedBy","leaseExpiresAt",attempts,"maxAttempts")
+        VALUES('20000000-0000-4000-8000-000000000001','availability','running','retained-check-lease',now()+interval '1 hour',2,3);
+        INSERT INTO "ServerJob"(id,"jobType",status,"lockedBy","leaseExpiresAt",attempt,"maxAttempts","payloadJson")
+        VALUES('80000000-0000-4000-8000-000000000001','history.prune','running','retained-admin-lease',now()+interval '1 hour',2,3,'{}');
+        INSERT INTO "AlertDestination"(id,name,kind,config) VALUES('60000000-0000-4000-8000-000000000001','Retained hook','webhook','{"url":"http://127.0.0.1/hook"}');
+        INSERT INTO "DashboardAlertDestination"("dashboardId","destinationId")
+        VALUES('10000000-0000-4000-8000-000000000001','60000000-0000-4000-8000-000000000001');
+        INSERT INTO "AlertEvent"(id,"serviceId","dashboardId","incidentId","payloadJson")
+        VALUES('65000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000002','10000000-0000-4000-8000-000000000001','50000000-0000-4000-8000-000000000001','{"event":"service.down"}');
+        INSERT INTO "AlertDelivery"(id,"eventId","destinationId",deadline)
+        VALUES('70000000-0000-4000-8000-000000000001','65000000-0000-4000-8000-000000000001','60000000-0000-4000-8000-000000000001',now()+interval '1 day');
+        INSERT INTO "ServerJob"("jobType","payloadJson","idempotencyKey","retryUntil")
+        VALUES('alert.deliver','{"deliveryId":"70000000-0000-4000-8000-000000000001"}','alert.deliver:70000000-0000-4000-8000-000000000001',now()+interval '1 day');
+        INSERT INTO "WorkerRuntime"(id,hostname,pid,"heartbeatAt") VALUES('90000000-0000-4000-8000-000000000001','retained-worker',123,now());
+        INSERT INTO "SsoLinkAttempt"("userId","sessionId","stateHash","expiresAt")
+        VALUES('30000000-0000-4000-8000-000000000001','35000000-0000-4000-8000-000000000001',repeat('3',64),now()+interval '10 minutes')`);
+      await assert.rejects(client.query('UPDATE "AlertDelivery" SET "nextAttemptAt"=NULL WHERE id=$1',[deliveryId]), { code: '23502' });
+      await assert.rejects(client.query(`UPDATE "AlertDelivery" SET status='running' WHERE id=$1`,[deliveryId]), { code: '23514' });
+      retainedData = await snapshot(client);
+      originalLedger = (await client.query('SELECT * FROM _prisma_migrations ORDER BY migration_name,started_at')).rows;
+    });
+    await assert.rejects(assertDatabaseReady(url), DatabaseNotReadyError);
+    await bootstrapDatabase(url); await assertDatabaseReady(url);
+    await clientFor(url, async client => {
+      assert.deepEqual(await snapshot(client), retainedData, 'forward schema changes preserve existing rows, images, leases and deliveries');
+      const previousLedger = (await client.query('SELECT * FROM _prisma_migrations WHERE migration_name<>$1 ORDER BY migration_name,started_at',[names.at(-1)])).rows;
+      assert.deepEqual(previousLedger,originalLedger,'existing migration records are never rewritten');
+      const rows = (await client.query('SELECT id,"alertIncidentId","failureScreenshotRequestedIncidentId","failureScreenshotIncidentId" FROM "Service" ORDER BY id')).rows;
+      const legacy = rows.find(row=>row.id===legacyService)!;
+      assert.match(legacy.alertIncidentId,/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      assert.equal(legacy.failureScreenshotRequestedIncidentId,legacy.alertIncidentId);
+      assert.equal(legacy.failureScreenshotIncidentId,null,'unknown historical image remains unassociated');
+      assert.deepEqual(rows.find(row=>row.id===validService),{id:validService,alertIncidentId:validIncident,failureScreenshotRequestedIncidentId:validIncident,failureScreenshotIncidentId:previousIncident});
+      assert.deepEqual(rows.find(row=>row.id===inactiveService),{id:inactiveService,alertIncidentId:null,failureScreenshotRequestedIncidentId:null,failureScreenshotIncidentId:null});
+      assert.deepEqual(rows.find(row=>row.id===recoveredService),{id:recoveredService,alertIncidentId:previousIncident,failureScreenshotRequestedIncidentId:null,failureScreenshotIncidentId:previousIncident});
+      await client.query(`UPDATE "AlertDelivery" SET status='running',"nextAttemptAt"=NULL WHERE id=$1`,[deliveryId]);
+      assert.deepEqual((await client.query('SELECT status,"nextAttemptAt" FROM "AlertDelivery" WHERE id=$1',[deliveryId])).rows[0],{status:'running',nextAttemptAt:null});
+      const recovery = await evaluateAlert(client,{serviceId:legacyService,state:'up',confirmations:2,alertOnDegraded:true,alertOnRecovery:true});
+      assert.equal(recovery?.event,'service.recovered'); assert.equal(recovery?.incidentId,legacy.alertIncidentId);
+      assert.equal(recovery?.failureScreenshotHash,null);
+    });
+    await bootstrapDatabase(url);
+    await clientFor(url,async client=>{
+      const current = (await client.query('SELECT "alertIncidentId","failureScreenshotRequestedIncidentId" FROM "Service" WHERE id=$1',[validService])).rows[0];
+      assert.deepEqual(current,{alertIncidentId:validIncident,failureScreenshotRequestedIncidentId:validIncident},'repeated startup cannot regenerate a valid incident or its capture request');
+      assert.equal((await client.query('SELECT count(*)::int n FROM _prisma_migrations WHERE rolled_back_at IS NULL')).rows[0].n,names.length);
+    });
+  });
+});
+
 test('SCIM username case conflicts fail migration without merging or modifying either identity', { timeout: 180_000 }, async () => {
   await withPostgres(async url => {
     await currentDevelopmentDatabase(url);
@@ -305,7 +408,7 @@ test('SCIM username case conflicts fail migration without merging or modifying e
       assert.deepEqual((await client.query('SELECT * FROM "User" ORDER BY username')).rows, before);
       assert.deepEqual(await readCatalog(client), catalog);
       assert.equal((await client.query('SELECT count(*)::int n FROM "User"')).rows[0].n, 2);
-      assert.equal((await client.query('SELECT count(*)::int n FROM _prisma_migrations')).rows[0].n, names.length - 1,
+      assert.equal((await client.query('SELECT count(*)::int n FROM _prisma_migrations')).rows[0].n, names.indexOf(AUDIT_MIGRATION),
         'validation fails before creating an unfinished Prisma migration record');
     });
   });
@@ -314,6 +417,7 @@ test('SCIM username case conflicts fail migration without merging or modifying e
 test('managed checksum changes, failed migrations, newer histories and schema drift refuse startup', async () => {
   const variants = [
     "UPDATE _prisma_migrations SET checksum=repeat('0',64) WHERE migration_name='0_legacy_baseline'",
+    "UPDATE _prisma_migrations SET checksum=repeat('0',64) WHERE migration_name='20261204000000_audit_remediation'",
     "UPDATE _prisma_migrations SET finished_at=NULL, logs='simulated interruption' WHERE migration_name='20261019000200_service_check_jobs'",
     "UPDATE _prisma_migrations SET migration_name='29990101000000_future' WHERE migration_name='20261019000200_service_check_jobs'",
     `INSERT INTO _prisma_migrations(id,checksum,migration_name,started_at,rolled_back_at)

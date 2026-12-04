@@ -333,7 +333,7 @@
       "table_name": "AlertDelivery",
       "name": "nextAttemptAt",
       "type": "timestamp(6) with time zone",
-      "not_null": false,
+      "not_null": true,
       "default_value": "now()",
       "identity": "",
       "generated": "",
@@ -2805,6 +2805,13 @@
     },
     {
       "table_name": "AlertDelivery",
+      "name": "AlertDelivery_nextAttemptAt_not_null",
+      "type": "n",
+      "definition": "NOT NULL \"nextAttemptAt\"",
+      "validated": true
+    },
+    {
+      "table_name": "AlertDelivery",
       "name": "AlertDelivery_pkey",
       "type": "p",
       "definition": "PRIMARY KEY (id)",
@@ -2814,7 +2821,7 @@
       "table_name": "AlertDelivery",
       "name": "AlertDelivery_status_check",
       "type": "c",
-      "definition": "CHECK (status = ANY (ARRAY['pending'::text, 'running'::text, 'delivered'::text, 'expired'::text, 'cancelled'::text, 'failed'::text]))",
+      "definition": "CHECK (status = ANY (ARRAY['pending'::text, 'delivered'::text, 'expired'::text, 'cancelled'::text, 'failed'::text]))",
       "validated": true
     },
     {

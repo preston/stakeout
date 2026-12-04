@@ -12,7 +12,7 @@
     "findings": 26,
     "baseline": "Current filesystem including existing staged changes",
     "index": "204 indexed files match audit baseline; no staging changes",
-    "migrations": "One forward atomic migration; applied SQL files unchanged; no automatic resets"
+    "migrations": "Original audit migration restored byte-for-byte to its applied checksum; later delivery/incident changes use a separate forward migration; no database resets or historical ledger rewrites."
   },
   "findings": [
     {
@@ -440,7 +440,7 @@
       "ui_test_files": 12,
       "failures": 0,
       "skipped": 0,
-      "final_server_tree_verified": true
+      "scope": "Full application suites at audit completion; subsequent migration-history repair validated separately under migration_history_repair."
     },
     "database": {
       "status": "passed",
@@ -453,7 +453,8 @@
         "Ordered SCIM operations and concurrent administrator protection",
         "Transaction rollback and stale-worker recovery",
         "Prisma sibling relation include concurrency warning reproduced and removed; focused trace-deprecation run clean",
-        "Existing active alerts receive incident IDs and fresh capture requests; recovery retains that incident and never attaches unassociated historic images"
+        "Existing active alerts receive incident IDs and fresh capture requests; recovery retains that incident and never attaches unassociated historic images",
+        "Original deployed audit checksum pinned; exact eleven-migration schema upgrades to twelve while retaining all old ledger records, rows, queue state and valid incident associations."
       ]
     },
     "delivery": {
@@ -630,5 +631,28 @@
     "Recreate old development SSO links if their Authentik subject format changed; issuer+UUID subject identifies login and oid=user.uid matches default SCIM externalId.",
     "Use STAKEOUT_SERVER_SMTP_USERNAME and configure worker health probing independently of API/database health."
   ],
-  "remaining": []
+  "remaining": [],
+  "migration_history_repair": {
+    "historical_migration": "20261204000000_audit_remediation",
+    "applied_sha256": "2bc5bd56a6e99d2adda18dd5029ee36df786df45909664ac230ae12bd332fb05",
+    "cause": "The new audit migration was applied locally during implementation, then its file was edited before the changes were committed.",
+    "correction": "Restore exact applied SQL/catalog and move later schema and incident changes to a new forward migration.",
+    "forward_migration": "20261204010000_alert_delivery_and_incident_upgrade",
+    "existing_ledger_rows_unchanged": 11,
+    "local_data_tables_unchanged": 15,
+    "strict_startup_validation": "passed",
+    "regression": "server/test/database.test.ts",
+    "other_deployments": "User confirmed only this local database had applied the audit migration.",
+    "validation": {
+      "database_tests": 12,
+      "alert_and_maintenance_tests": 10,
+      "server_build": "passed",
+      "server_typecheck": "passed",
+      "local_database_schema": "matches",
+      "local_startup_readiness": "passed",
+      "historical_ledger_rewritten": false,
+      "unexpected_data_changes": false
+    },
+    "deployment_note": "Restart services from the updated checkout; rebuild existing server/worker Docker images before restarting containers."
+  }
 }
