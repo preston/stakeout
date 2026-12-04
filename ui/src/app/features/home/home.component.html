@@ -1,5 +1,6 @@
 <div id="dashboards" class="h-100">
   <div class="wrapper">
+    @if (!kiosk()) {
     <nav
       id="sidebar"
       [inert]="!sidebarActive()"
@@ -99,8 +100,10 @@
       </ul>
 
     </nav>
+    }
 
     <div id="content">
+      @if (!kiosk()) {
       <button
         type="button"
         id="sidebarCollapse"
@@ -116,6 +119,7 @@
         <span></span>
         <span></span>
       </button>
+      }
       <router-outlet></router-outlet>
     </div>
   </div>

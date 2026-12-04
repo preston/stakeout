@@ -26,7 +26,7 @@ test('square WebP previews retain the full capture and are smaller than original
   assert.equal(square.width, square.height);
 });
 
-test('screenshot URLs cache independently, preserve legacy API and invalidate on actual image changes', { timeout: 180_000 }, async t => {
+test('screenshot URLs revalidate access and invalidate on actual image changes', { timeout: 180_000 }, async t => {
   await withPostgres(async databaseUrl => {
     await bootstrapDatabase(databaseUrl);
     const prisma = createPrisma(databaseUrl);
@@ -54,8 +54,8 @@ test('screenshot URLs cache independently, preserve legacy API and invalidate on
       const list = async (mode: string) => {
         const response = await fetch(`${origin}${listPath}?screenshots=${mode}`, { headers: { Accept: 'application/json' } });
         assert.equal(response.status, 200);
-        assert.equal(response.headers.get('cache-control'), 'no-cache');
-        return (await response.json()) as ServiceDto[];
+        assert.equal(response.headers.get('cache-control'), 'no-store');
+        return ((await response.json()) as {services:ServiceDto[]}).services;
       };
       const urls = (await list('urls'))[0];
       assert.ok(urls.screenshot);
@@ -75,7 +75,7 @@ test('screenshot URLs cache independently, preserve legacy API and invalidate on
         const response = await fetch(previewUrl, { headers: { Accept: 'image/webp,image/*' } });
         assert.equal(response.status, 200);
         assert.equal(response.headers.get('content-type'), 'image/webp');
-        assert.equal(response.headers.get('cache-control'), 'public, max-age=31536000, immutable');
+        assert.equal(response.headers.get('cache-control'), 'public, no-cache, must-revalidate');
         const bytes = Buffer.from(await response.arrayBuffer());
         const metadata = await sharp(bytes).metadata();
         assert.equal(metadata.width, 600);
@@ -97,18 +97,19 @@ test('screenshot URLs cache independently, preserve legacy API and invalidate on
       await t.test('status and timestamp changes reuse URLs; hidden screenshots and legacy responses retain their contracts', async () => {
         await prisma.service.update({ where: { id: service.id }, data: { checkedAt: new Date(), httpPathLast: true, updatedAt: new Date() } });
         assert.deepEqual((await list('urls'))[0].screenshot, urls.screenshot);
-        assert.equal('screenshot' in (await list('false'))[0], false);
-        const legacy = (await list('true'))[0];
-        assert.equal('screenshot' in legacy, false);
-        assert.deepEqual(Buffer.from(legacy.http_screenshot!, 'base64'), png);
-        const noChange = await fetch(`${origin}${listPath}?screenshots=urls`, { headers: { Accept: 'application/json' } });
-        await noChange.arrayBuffer();
-        const count = enqueued;
-        const conditional = await fetch(`${origin}${listPath}?screenshots=urls`, {
-          headers: { Accept: 'application/json', 'If-None-Match': noChange.headers.get('etag')!, 'Cache-Control': 'max-age=0' },
-        });
-        assert.equal(conditional.status, 304);
-        assert.equal(enqueued, count + 1, 'conditional polling must still enqueue stale checks');
+        for (const mode of ['true','false','urls']) {
+          const metadata = (await list(mode))[0];
+          assert.ok(metadata.screenshot);
+          assert.equal('http_screenshot' in metadata,false,'metadata never includes image bytes');
+        }
+        await prisma.dashboard.update({where:{id:dashboard.id},data:{isPublic:false}});
+        const denied=await fetch(previewUrl,{headers:{'If-None-Match':`"${hash}-preview.webp"`}});
+        assert.equal(denied.status,404,'authorize before a 304 response');
+        const privateImage=await fetch(previewUrl,{headers:{Cookie:cookie}});
+        assert.equal(privateImage.status,200);
+        assert.equal(privateImage.headers.get('cache-control'),'private, no-store');
+        assert.equal((await fetch(previewUrl,{redirect:'manual'})).status,404);
+        await prisma.dashboard.update({where:{id:dashboard.id},data:{isPublic:true}});
       });
 
       await t.test('captures completing after metadata reads redirect old URLs without caching the redirect', async () => {
@@ -139,7 +140,7 @@ test('screenshot URLs cache independently, preserve legacy API and invalidate on
         const response = await fetch(`${origin}${listPath}/${service.id}`, {
           method: 'PATCH', headers: { Accept: 'application/json', 'Content-Type': 'application/json',
             Cookie: cookie, 'X-CSRF-Token': csrf },
-          body: JSON.stringify({ service: { host: 'changed.test' } }),
+          body: JSON.stringify({ host: 'changed.test' }),
         });
         assert.equal(response.status, 200);
         const stored = await prisma.service.findUniqueOrThrow({ where: { id: service.id } });

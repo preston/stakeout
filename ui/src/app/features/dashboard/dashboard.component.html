@@ -1,5 +1,5 @@
 @if (loadedDashboard(); as d) {
-  <div class="container-fluid">
+  <div class="container-fluid" [class.pt-5]="kiosk()">
   <div class="float-end m-2">
     <select class="form-control form-control-sm" id="dashboard-refresh" aria-label="Refresh interval" (change)="setRefresh($event)">
       @for (r of refreshOptions(); track r.value) {
@@ -42,6 +42,12 @@
     </button>
   </span>
 
+  @if (!kiosk()) {
+  <div class="btn-group float-end m-2">
+    <button class="btn btn-sm btn-outline-secondary" type="button" (click)="enterKiosk()">Kiosk</button>
+  </div>
+  }
+
   <div class="btn-group float-end m-2">
     <button class="btn btn-sm btn-primary" role="button" (click)="reload()">
       <span class="bi-arrow-clockwise"></span> Request Refresh
@@ -83,9 +89,10 @@
     <span> updated {{ lastReload() | timeAgo:clock.now() }}</span>
   }
   <div class="clearfix"></div>
+  @if (servicesStale() || loadFailed()) { <div class="alert alert-warning" role="alert">Service data could not be refreshed. Showing the last successful update. <button type="button" class="btn btn-sm btn-outline-secondary" (click)="reload()">Retry</button></div> }
 
   <app-history-panel [dashboard]="d" [services]="services()" [refreshToken]="lastReload()"
-    (viewChanged)="historyView.set($event)" (rowsChanged)="historyRows.set($event)" (serviceIdsChanged)="visibleServiceIds.set($event)"
+    (viewChanged)="historyView.set($event)" (rowsChanged)="historyRows.set($event)" (serviceIdsChanged)="setVisibleServiceIds($event)"
     (configurationSaved)="reload()" />
 
   @if (historyView() === 'overview') {
@@ -108,7 +115,8 @@
         (historyOpened)="openHistory($event)"
         (serviceUpdated)="onServiceUpdated()"
         (editingClosed)="closeServiceEditing(s.id)"
-        (screenshotOpened)="selectedServiceId.set($event)"
+        (screenshotOpened)="openScreenshot($event)"
+        (failureScreenshotOpened)="openScreenshot($event, true)"
       />
     </div>
   }
@@ -117,6 +125,13 @@
 } @else if (loading()) {
   <div class="container-fluid">
     <p class="text-muted mb-2">Loading dashboard...</p>
+  </div>
+} @else if (notFound()) {
+  <div class="container-fluid">
+    <p class="mb-2">Dashboard not found.</p>
+    @if (!auth.isAuthenticated()) {
+      <a class="btn btn-sm btn-primary" routerLink="/login" [queryParams]="{ returnUrl: router.url }">Sign in</a>
+    }
   </div>
 } @else if (loadFailed()) {
   <div class="container-fluid">

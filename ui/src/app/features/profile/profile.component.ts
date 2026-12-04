@@ -1,5 +1,6 @@
 // Author: Preston Lee
 
+import { ActivatedRoute } from '@angular/router';
 import { Component, effect, inject, signal, untracked, DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { HttpClient } from '@angular/common/http';
@@ -22,11 +23,18 @@ export class ProfileComponent {
   readonly identityForm = form(this.identity);
   readonly passwords = signal({ currentPassword: '', password: '', confirmation: '' });
   readonly passwordForm = form(this.passwords);
+  readonly ssoAvailable = signal(false);
+  readonly linkPassword = signal({currentPassword: ''});
+  readonly linkForm = form(this.linkPassword);
   readonly busy = signal(false);
   readonly error = signal('');
   readonly message = signal('');
 
   constructor() {
+    const params = inject(ActivatedRoute).snapshot.queryParamMap;
+    if (params.get('ssoLinked') === 'true') this.message.set('Single sign-on linked.');
+    if (params.get('ssoError')) this.error.set('Single sign-on could not be linked. Try again or contact an administrator.');
+    this.http.get<{sso: boolean}>(`${API_URL}/auth/providers`).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({next: providers => this.ssoAvailable.set(providers.sso), error: () => this.ssoAvailable.set(false)});
     effect(() => {
       const preferences = this.draft();
       if (!preferences.developer && preferences.refreshIntervalMs === 5000) {
@@ -69,6 +77,15 @@ export class ProfileComponent {
       if (!this.isCurrent(version) || !this.auth.acceptSession(dto, version)) return;
       this.passwords.set({ currentPassword: '', password: '', confirmation: '' });
       this.message.set('Password changed. Other sessions have been signed out.');
+    });
+  }
+
+  async linkSso(event: Event): Promise<void> {
+    event.preventDefault();
+    await this.run(async version => {
+      const result = await firstValueFrom(this.http.post<{authorizationUrl: string}>(`${API_URL}/users/me/sso/link`, this.linkPassword()).pipe(takeUntilDestroyed(this.destroyRef)));
+      this.linkPassword.set({currentPassword: ''});
+      if (this.isCurrent(version)) window.location.assign(result.authorizationUrl);
     });
   }
 

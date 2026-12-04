@@ -25,6 +25,10 @@
     "check:1-minute": "npm run check:1-minute --workspace=@stakeout/server",
     "check:5-minutes": "npm run check:5-minutes --workspace=@stakeout/server",
     "verify:chrome": "npm run verify:chrome --workspace=@stakeout/server",
-    "verify:queue": "npm run verify:queue --workspace=@stakeout/server"
+    "verify:queue": "npm run verify:queue --workspace=@stakeout/server",
+    "verify:worker": "npm run verify:worker --workspace=@stakeout/server"
+  },
+  "overrides": {
+    "effect": "3.22.1"
   }
 }

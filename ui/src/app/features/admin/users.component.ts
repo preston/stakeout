@@ -30,7 +30,7 @@ export class UsersComponent implements OnInit {
   readonly userForm = form(this.draft);
   readonly filteredUsers = computed(() => {
     const query = this.search().trim().toLowerCase();
-    return this.users().filter(user => `${user.username} ${user.displayName}`.toLowerCase().includes(query));
+    return this.users().filter(user => `${user.username} ${user.displayName} ${user.email ?? ''}`.toLowerCase().includes(query));
   });
   readonly selected = computed(() => this.users().find(user => user.id === this.selectedId()) ?? null);
 

@@ -5,7 +5,7 @@ COPY package.json package-lock.json ./
 COPY core/package.json ./core/
 COPY server/package.json ./server/
 COPY ui/package.json ./ui/
-RUN npm ci --ignore-scripts --workspace=@stakeout/core --workspace=@stakeout/ui --include-workspace-root
+RUN npm ci --no-audit --ignore-scripts --workspace=@stakeout/core --workspace=@stakeout/ui --include-workspace-root
 COPY core ./core
 COPY ui ./ui
 RUN npm run build --workspace=@stakeout/core && npm run build --workspace=@stakeout/ui

@@ -6,11 +6,11 @@ import { createPrisma } from '../src/db/prisma.ts';
 import { createApp } from '../src/app.ts';
 import { bootstrapUser } from '../src/auth/accounts.ts';
 import { prismaHistoryDatabase, reconcileServiceHistory, recordAvailabilityObservation } from '../src/history/recording.ts';
-import { dashboardHistory, dashboardEvents, serviceHistory, historyFilters, statistics } from '../src/history/queries.ts';
+import { dashboardHistory, dashboardEvents, exportServiceRows, serviceHistory, historyFilters, statistics } from '../src/history/queries.ts';
 import { csvCell } from '../src/history/routes.ts';
 import { withPostgres } from './postgres.ts';
 import type { SessionDto } from '@stakeout/core';
-import type { Prisma, PrismaClient } from '@prisma/client';
+import {Prisma,type PrismaClient} from '@prisma/client';
 
 async function close(server: Server) {
   server.closeIdleConnections();
@@ -92,16 +92,20 @@ test('history API reports exact intervals, bounded charts, lifecycle changes and
       await new Promise<void>(resolve=>server.once('listening',resolve));
       const address=server.address();assert.ok(address&&typeof address!=='string');
       const origin=`http://127.0.0.1:${address.port}`;
-      const request=(path:string,method='GET',body?:unknown,headers:Record<string,string>={})=>fetch(`${origin}${path}`,{method,headers:{Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});
+      const request=(path:string,method='GET',body?:unknown,headers:Record<string,string>={})=>fetch(`${origin}${path}`,{method,headers:{Accept:'application/json',...(body===undefined?{}:{'Content-Type':'application/json'}),...headers},...(body===undefined?{}:{body:JSON.stringify(body && typeof body==='object' ? ('dashboard' in body ? body.dashboard : 'service' in body ? body.service : body) : body)})});
       try {
         assert.equal((await request(`/dashboards/${dashboard.id}/screenshot-demand`,'POST',{})).status,200);
-        assert.ok((await prisma.dashboard.findUniqueOrThrow({where:{id:dashboard.id}})).screenshotDemandUntil!>new Date());
         assert.equal((await request(`/dashboards/${dashboard.id}/screenshot-demand`,'POST',{},{Origin:'https://hostile.test'})).status,403);
         assert.equal((await request(`/dashboards/${dashboard.id}`,'PATCH',{dashboard:{monitoring_enabled:false}})).status,401);
         const login=await request('/auth/login','POST',{username:'admin',password:'history-password'});
         const cookie=login.headers.get('set-cookie')!.split(';')[0];
         const csrf=((await login.json())as SessionDto).csrfToken;
         const auth={Cookie:cookie,'X-CSRF-Token':csrf};
+        assert.equal((await request(`/dashboards/${dashboard.id}/screenshot-demand`,'POST',{},auth)).status,200);
+        assert.ok((await prisma.dashboard.findUniqueOrThrow({where:{id:dashboard.id}})).screenshotDemandUntil!>new Date());
+        const policyRevision=(await prisma.dashboard.findUniqueOrThrow({where:{id:dashboard.id}})).monitoringRevision;
+        assert.equal((await request(`/dashboards/${dashboard.id}`,'PATCH',{alert_confirmations:5},auth)).status,200);
+        assert.equal((await prisma.dashboard.findUniqueOrThrow({where:{id:dashboard.id}})).monitoringRevision,policyRevision+1,'policy changes fence checks running with the previous policy');
         const lastCheck=new Date();
         await prisma.service.update({where:{id:service.id},data:{checkedAt:lastCheck}});
         await prisma.serviceCheckJob.create({data:{serviceId:service.id,availableAt:new Date(Date.now()+60_000)}});
@@ -134,7 +138,7 @@ test('history API reports exact intervals, bounded charts, lifecycle changes and
   });
 });
 
-test('1,000-service history summary covers all rows while timeline and paging stay bounded', {timeout:180_000},async()=>{
+test('1,000-service history and retained flapping exports remain bounded', {timeout:180_000},async t=>{
   await withPostgres(async databaseUrl=>{
     await bootstrapDatabase(databaseUrl);
     const prisma=createPrisma(databaseUrl);
@@ -157,6 +161,26 @@ test('1,000-service history summary covers all rows while timeline and paging st
       await prisma.$executeRaw`INSERT INTO "PerformanceAggregate" ("serviceId",resolution,"bucketStart","httpCount","httpResponseCount","httpDurationSum","httpDurationMin","httpDurationMax") SELECT ${selected}::uuid,'hour',${start}::timestamptz-n*interval '1 hour',1,1,10,10,10 FROM generate_series(0,500) n`;
       const chart=await serviceHistory(prisma,dashboard.id,selected,{...filters,from:chartFrom});
       assert.ok(chart.performance_buckets.length<=240);
+      // 200 services flap once per minute for an hour, while 800 stay stable.
+      const flapping=(await prisma.service.findMany({where:{dashboardId:dashboard.id},orderBy:{id:'asc'},take:200,select:{id:true}})).map(row=>row.id);
+      await prisma.availabilityInterval.deleteMany({where:{serviceId:{in:flapping}}});
+      await prisma.$executeRaw`INSERT INTO "AvailabilityInterval" ("serviceId","configurationId","startedAt","endedAt","lastObservedAt",state,"httpState","eventKind","checkIntervalSeconds")
+        SELECT c."serviceId",c.id,${start}::timestamptz+n*interval '1 minute',${start}::timestamptz+(n+1)*interval '1 minute',${start}::timestamptz+n*interval '1 minute',
+          CASE WHEN n%2=0 THEN 'up' ELSE 'down' END,CASE WHEN n%2=0 THEN 'up' ELSE 'down' END,CASE WHEN n%2=0 THEN 'recovery' ELSE 'down' END,60
+        FROM "ServiceConfiguration" c CROSS JOIN generate_series(0,59) n WHERE c."serviceId" IN (${Prisma.join(flapping.map(id=>Prisma.sql`${id}::uuid`))})`;
+      const benchmarkFilters={...filters,to:new Date(start.getTime()+3600000),now:new Date()};
+      const began=performance.now();
+      const flappingSummary=await dashboardHistory(prisma,dashboard.id,benchmarkFilters);
+      const summaryMs=performance.now()-began;
+      assert.equal(flappingSummary.pagination.total,1000);
+      let exported=0;
+      const exportBegan=performance.now();
+      for(let page=1;page<=11;page++) {
+        const rows=await exportServiceRows(prisma,dashboard.id,{...benchmarkFilters,page,sort:page%2?'name':'response_ms'});
+        assert.ok(rows.length<=100);exported+=rows.length;
+      }
+      assert.equal(exported,1000);
+      t.diagnostic(JSON.stringify({services:1000,retainedIntervals:await prisma.availabilityInterval.count(),summaryMs:Math.round(summaryMs),multiPageExportMs:Math.round(performance.now()-exportBegan)}));
     } finally {await prisma.$disconnect();}
   });
 });
@@ -216,6 +240,7 @@ test('CSV state-filter pagination retains one snapshot while monitoring changes 
       const first=await prisma.service.findFirstOrThrow({where:{dashboardId:dashboard.id},orderBy:{name:'asc'}});
       const last=await prisma.service.findFirstOrThrow({where:{dashboardId:dashboard.id},orderBy:{name:'desc'}});
       let changed=false;
+      const exportQueries:string[]=[];
       const watched=new Proxy(prisma,{
         get(target,property,receiver){
           if(property!=='$transaction')return Reflect.get(target,property,receiver);
@@ -224,6 +249,7 @@ test('CSV state-filter pagination retains one snapshot while monitoring changes 
               get(client,key,txReceiver){
                 if(key!=='$queryRaw')return Reflect.get(client,key,txReceiver);
                 return async(query:Prisma.Sql)=>{
+                  exportQueries.push(query.sql);
                   const result=await client.$queryRaw(query);
                   if(!changed&&query.sql.includes('SELECT * FROM stats')){
                     changed=true;
@@ -246,6 +272,8 @@ test('CSV state-filter pagination retains one snapshot while monitoring changes 
       assert.equal(response.status,200);
       const csv=await response.text();
       assert.equal(changed,true,'the inter-page monitoring transition occurred');
+      assert.equal(exportQueries.length,2,'one CSV query per page without count or summary queries');
+      assert.ok(exportQueries.every(sql=>!sql.includes('generate_series')&&!sql.includes('count_up')&&!sql.includes('chart_bucket')),'exports never build interactive timelines, charts or dashboard totals');
       assert.equal(await prisma.availabilityInterval.count({where:{state:'up'}}),100);
       assert.equal(csv.trim().split('\r\n').length,102,'header plus all 101 matching rows from the original snapshot');
       assert.equal(csv.split(last.id).length-1,1,'the final service is included exactly once');

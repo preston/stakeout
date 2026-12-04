@@ -1,0 +1,125 @@
+<div class="card"><div class="card-body">
+  <div class="d-flex justify-content-between mb-3 align-items-center">
+    <h2 class="h5 mb-0">Alerts</h2>
+    <button id="admin-create-alert" class="btn btn-sm btn-primary" type="button" (click)="create()" [disabled]="busy()">New</button>
+  </div>
+  @if (error()) { <div class="alert alert-danger" role="alert">{{ error() }}</div> }
+  @if (message()) { <div class="alert alert-success" role="status">{{ message() }}</div> }
+  <div class="row g-4">
+    <div class="col-12 col-xl-5">
+      <div class="list-group">
+        @for (destination of destinations(); track destination.id) {
+          <button type="button" class="list-group-item list-group-item-action" [class.active]="selectedId() === destination.id" (click)="select(destination)" [disabled]="busy()">
+            <div class="d-flex justify-content-between gap-2"><strong>{{ destination.name }}</strong>
+              @if (!destination.enabled) { <span class="badge text-bg-secondary">Off</span> }
+            </div>
+            <small>{{ kindLabel(destination.kind) }}</small>
+          </button>
+        } @empty { <p class="text-secondary">{{ loading() ? 'Loading…' : 'No destinations.' }}</p> }
+      </div>
+    </div>
+    <div class="col-12 col-xl-7">
+      @if (creating() || selected()) {
+        <form [formRoot]="alertForm">
+          <fieldset [disabled]="busy() || alertForm().submitting()" class="border-0 p-0">
+            <div class="form-floating mb-3">
+              <input id="alert-name" class="form-control" placeholder="Name" [formField]="alertForm.name" [class.is-invalid]="fieldInvalid(alertForm.name())" />
+              <label for="alert-name">Name</label>
+              @if (fieldInvalid(alertForm.name())) { <div class="invalid-feedback">{{ fieldErrors(alertForm.name()) }}</div> }
+            </div>
+            <div class="form-floating mb-3">
+              <select id="alert-kind" class="form-select" [formField]="alertForm.kind" [class.is-invalid]="fieldInvalid(alertForm.kind())">
+                @for (kind of kinds; track kind.value) { <option [value]="kind.value">{{ kind.label }}</option> }
+              </select>
+              <label for="alert-kind">Kind</label>
+              @if (fieldInvalid(alertForm.kind())) { <div class="invalid-feedback">{{ fieldErrors(alertForm.kind()) }}</div> }
+            </div>
+            @if (kindNeedsServerConfig()) {
+              <div class="alert alert-warning" role="alert">
+                Email alerts require SMTP on the server. Set <code>STAKEOUT_SERVER_SMTP_HOST</code> and <code>STAKEOUT_SERVER_SMTP_FROM</code> (and related SMTP variables as needed), then restart the server.
+              </div>
+            }
+            <div class="form-check form-switch mb-3">
+              <input id="alert-enabled" type="checkbox" class="form-check-input" [formField]="alertForm.enabled" />
+              <label for="alert-enabled" class="form-check-label">Enabled</label>
+            </div>
+            @if (draft().kind === 'webhook' || draft().kind === 'slack' || draft().kind === 'discord') {
+              <div class="form-floating mb-3">
+                <input id="alert-url" type="password" autocomplete="new-password" class="form-control" placeholder="URL" [formField]="alertForm.url" [class.is-invalid]="fieldInvalid(alertForm.url())" />
+                <label for="alert-url">URL</label>
+                @if (fieldInvalid(alertForm.url())) { <div class="invalid-feedback">{{ fieldErrors(alertForm.url()) }}</div> }
+                @else if (keepsSecret('url')) { <div class="form-text">URL stored. Leave blank to keep it.</div> }
+              </div>
+            }
+            @if (draft().kind === 'zulip') {
+              <div class="form-floating mb-3">
+                <input id="alert-site" class="form-control" placeholder="Site" [formField]="alertForm.siteUrl" [class.is-invalid]="fieldInvalid(alertForm.siteUrl())" />
+                <label for="alert-site">Site URL</label>
+                @if (fieldInvalid(alertForm.siteUrl())) { <div class="invalid-feedback">{{ fieldErrors(alertForm.siteUrl()) }}</div> }
+              </div>
+              <div class="form-floating mb-3">
+                <input id="alert-bot" class="form-control" placeholder="Bot" [formField]="alertForm.botEmail" [class.is-invalid]="fieldInvalid(alertForm.botEmail())" />
+                <label for="alert-bot">Bot email</label>
+                @if (fieldInvalid(alertForm.botEmail())) { <div class="invalid-feedback">{{ fieldErrors(alertForm.botEmail()) }}</div> }
+              </div>
+              <div class="form-floating mb-3">
+                <input id="alert-key" type="password" class="form-control" placeholder="Key" autocomplete="new-password" [formField]="alertForm.apiKey" [class.is-invalid]="fieldInvalid(alertForm.apiKey())" />
+                <label for="alert-key">API key</label>
+                @if (fieldInvalid(alertForm.apiKey())) { <div class="invalid-feedback">{{ fieldErrors(alertForm.apiKey()) }}</div> }
+                @else if (keepsSecret('apiKey')) { <div class="form-text">Leave blank to keep the existing key.</div> }
+              </div>
+              <div class="form-floating mb-3">
+                <input id="alert-stream" class="form-control" placeholder="Stream" [formField]="alertForm.stream" [class.is-invalid]="fieldInvalid(alertForm.stream())" />
+                <label for="alert-stream">Stream</label>
+                @if (fieldInvalid(alertForm.stream())) { <div class="invalid-feedback">{{ fieldErrors(alertForm.stream()) }}</div> }
+              </div>
+              <div class="form-floating mb-3">
+                <input id="alert-topic" class="form-control" placeholder="Topic" [formField]="alertForm.topic" />
+                <label for="alert-topic">Topic</label>
+              </div>
+            }
+            @if (draft().kind === 'email') {
+              <div class="form-floating mb-3">
+                <input id="alert-to" class="form-control" placeholder="To" [formField]="alertForm.to" [class.is-invalid]="fieldInvalid(alertForm.to())" />
+                <label for="alert-to">To</label>
+                @if (fieldInvalid(alertForm.to())) { <div class="invalid-feedback">{{ fieldErrors(alertForm.to()) }}</div> }
+                @else { <div class="form-text">Comma-separated email addresses.</div> }
+              </div>
+            }
+            <div class="d-flex gap-2 align-items-center">
+              <button class="btn btn-primary" type="submit">{{ creating() ? 'Create' : 'Update' }}</button>
+              @if (selected()) { <button class="btn btn-outline-secondary" type="button" (click)="duplicate()">Duplicate</button> }
+              @if (canTest()) { <button class="btn btn-outline-secondary" type="button" (click)="test()">Test</button> }
+              @if (selected()) {
+                <button class="btn btn-outline-danger ms-auto" type="button" (click)="remove()" aria-label="Remove">
+                  <span class="bi-trash" aria-hidden="true"></span>
+                </button>
+              }
+            </div>
+          </fieldset>
+        </form>
+      }
+    </div>
+  </div>
+</div></div>
+
+<section class="card mt-4" aria-labelledby="delivery-heading"><div class="card-body">
+  <div class="d-flex justify-content-between align-items-center mb-3"><h3 id="delivery-heading" class="h5 mb-0">Alert deliveries</h3>
+    <button type="button" class="btn btn-sm btn-outline-secondary" (click)="loadDeliveries()" [disabled]="deliveriesLoading()">Refresh</button></div>
+  @if (deliveriesError()) { <div class="alert alert-danger" role="alert">{{ deliveriesError() }}</div> }
+  @if (deliveriesLoading()) { <p role="status">Loading deliveries…</p> }
+  @if (deliveries(); as result) {
+    <div class="table-responsive"><table class="table table-sm align-middle">
+      <thead><tr><th>Event / service</th><th>Destination</th><th>Outcome</th><th>Attempts</th><th>Next attempt / delivered</th><th>Deadline</th><th>Last error</th></tr></thead><tbody>
+      @for (delivery of result.deliveries; track delivery.id) {
+        <tr><td>{{ delivery.event }}<br><small>{{ delivery.serviceId }}</small><br><small title="Stable event ID">{{ delivery.eventId }}</small></td>
+          <td>{{ delivery.destinationName || 'Deleted destination' }}</td><td>{{ delivery.status }}</td><td>{{ delivery.attempt }}</td>
+          <td>{{ (delivery.deliveredAt || delivery.nextAttemptAt | date:'medium') || '—' }}</td><td>{{ delivery.deadline | date:'medium' }}</td><td>{{ delivery.lastError || '—' }}</td></tr>
+      } @empty { <tr><td colspan="7">No alert deliveries.</td></tr> }
+      </tbody></table></div>
+    @if (result.pagination.total_pages > 1) {
+      <nav aria-label="Alert delivery pages" class="d-flex gap-3 align-items-center"><button type="button" class="btn btn-sm btn-outline-secondary" (click)="loadDeliveries(deliveryPage() - 1)" [disabled]="deliveriesLoading() || deliveryPage() <= 1">Previous</button>
+      <span>Page {{ deliveryPage() }} of {{ result.pagination.total_pages }}</span><button type="button" class="btn btn-sm btn-outline-secondary" (click)="loadDeliveries(deliveryPage() + 1)" [disabled]="deliveriesLoading() || deliveryPage() >= result.pagination.total_pages">Next</button></nav>
+    }
+  }
+</div></section>

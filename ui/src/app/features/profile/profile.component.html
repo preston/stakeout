@@ -8,13 +8,17 @@
         <div class="card h-100"><div class="card-body">
           <h2 id="profile-account-heading" class="h5">Account</h2>
           <p class="text-secondary">Username: <strong>{{ auth.session()?.user?.username }}</strong></p>
-          <label for="profile-display-name" class="form-label">Display name</label>
-          <input id="profile-display-name" class="form-control mb-4" [formField]="identityForm.displayName" />
+          <div class="form-floating mb-4">
+            <input id="profile-display-name" class="form-control" placeholder="Display name" [formField]="identityForm.displayName" />
+            <label for="profile-display-name">Display name</label>
+          </div>
           <h2 class="h5">Appearance and features</h2>
-          <label for="profile-theme" class="form-label">Theme</label>
-          <select id="profile-theme" class="form-select mb-3" [formField]="preferencesForm.themePreferred">
-            <option value="automatic">Automatic (system)</option><option value="light">Light</option><option value="dark">Dark</option>
-          </select>
+          <div class="form-floating mb-3">
+            <select id="profile-theme" class="form-select" [formField]="preferencesForm.themePreferred">
+              <option value="automatic">Automatic (system)</option><option value="light">Light</option><option value="dark">Dark</option>
+            </select>
+            <label for="profile-theme">Theme</label>
+          </div>
           <div class="form-check form-switch mb-2">
             <input id="profile-experimental" type="checkbox" class="form-check-input" [formField]="preferencesForm.experimental" />
             <label for="profile-experimental" class="form-check-label">Experimental features</label>
@@ -32,30 +36,42 @@
             <input id="profile-screenshots" type="checkbox" class="form-check-input" [formField]="preferencesForm.screenshots" />
             <label for="profile-screenshots" class="form-check-label">Show screenshots</label>
           </div>
-          <label for="profile-layout" class="form-label">Layout</label>
-          <select id="profile-layout" class="form-select mb-3" [formField]="preferencesForm.displayMode">
-            <option value="overlay">Overlay</option><option value="wide">Wide</option>
-          </select>
-          <label for="profile-refresh" class="form-label">Refresh interval</label>
-          <select id="profile-refresh" class="form-select mb-3" (change)="setRefresh($event)">
-            <option value="0" [selected]="draft().refreshIntervalMs === 0">Disabled</option>
-            @if (draft().developer) { <option value="5000" [selected]="draft().refreshIntervalMs === 5000">5 seconds</option> }
-            <option value="60000" [selected]="draft().refreshIntervalMs === 60000">1 minute</option><option value="900000" [selected]="draft().refreshIntervalMs === 900000">15 minutes</option><option value="3600000" [selected]="draft().refreshIntervalMs === 3600000">1 hour</option>
-          </select>
-          <label for="profile-dashboard-order" class="form-label">Dashboard list order</label>
-          <select id="profile-dashboard-order" class="form-select mb-3" [formField]="preferencesForm.dashboardOrder">
-            <option value="asc">Name A–Z</option><option value="desc">Name Z–A</option>
-          </select>
+          <div class="form-floating mb-3">
+            <select id="profile-layout" class="form-select" [formField]="preferencesForm.displayMode">
+              <option value="overlay">Overlay</option><option value="wide">Wide</option>
+            </select>
+            <label for="profile-layout">Layout</label>
+          </div>
+          <div class="form-floating mb-3">
+            <select id="profile-refresh" class="form-select" (change)="setRefresh($event)">
+              <option value="0" [selected]="draft().refreshIntervalMs === 0">Disabled</option>
+              @if (draft().developer) { <option value="5000" [selected]="draft().refreshIntervalMs === 5000">5 seconds</option> }
+              <option value="60000" [selected]="draft().refreshIntervalMs === 60000">1 minute</option><option value="900000" [selected]="draft().refreshIntervalMs === 900000">15 minutes</option><option value="3600000" [selected]="draft().refreshIntervalMs === 3600000">1 hour</option>
+            </select>
+            <label for="profile-refresh">Refresh interval</label>
+          </div>
+          <div class="form-floating mb-3">
+            <select id="profile-dashboard-order" class="form-select" [formField]="preferencesForm.dashboardOrder">
+              <option value="asc">Name A–Z</option><option value="desc">Name Z–A</option>
+            </select>
+            <label for="profile-dashboard-order">Dashboard list order</label>
+          </div>
           <div class="row g-3">
-            <div class="col-sm-6"><label for="profile-service-sort" class="form-label">Service sort</label>
-              <select id="profile-service-sort" class="form-select" [formField]="preferencesForm.serviceSort">
-                <option value="name">Name</option><option value="updatedAt">Last updated</option>
-              </select>
+            <div class="col-sm-6">
+              <div class="form-floating">
+                <select id="profile-service-sort" class="form-select" [formField]="preferencesForm.serviceSort">
+                  <option value="name">Name</option><option value="updatedAt">Last updated</option>
+                </select>
+                <label for="profile-service-sort">Service sort</label>
+              </div>
             </div>
-            <div class="col-sm-6"><label for="profile-service-order" class="form-label">Service order</label>
-              <select id="profile-service-order" class="form-select" [formField]="preferencesForm.serviceOrder">
-                <option value="asc">Ascending</option><option value="desc">Descending</option>
-              </select>
+            <div class="col-sm-6">
+              <div class="form-floating">
+                <select id="profile-service-order" class="form-select" [formField]="preferencesForm.serviceOrder">
+                  <option value="asc">Ascending</option><option value="desc">Descending</option>
+                </select>
+                <label for="profile-service-order">Service order</label>
+              </div>
             </div>
           </div>
         </div></div>
@@ -70,18 +86,39 @@
     <h2 id="profile-password-heading" class="h5">Change password</h2>
     <form (submit)="changePassword($event)">
       <fieldset [disabled]="busy()" class="row g-3 border-0 p-0">
-        <div class="col-md-4"><label for="profile-current-password" class="form-label">Current password</label>
-          <input id="profile-current-password" type="password" autocomplete="current-password" class="form-control" [formField]="passwordForm.currentPassword" />
+        <div class="col-md-4">
+          <div class="form-floating">
+            <input id="profile-current-password" type="password" autocomplete="current-password" class="form-control" placeholder="Current password" [formField]="passwordForm.currentPassword" />
+            <label for="profile-current-password">Current password</label>
+          </div>
         </div>
-        <div class="col-md-4"><label for="profile-new-password" class="form-label">New password</label>
-          <input id="profile-new-password" type="password" autocomplete="new-password" class="form-control" [formField]="passwordForm.password" />
+        <div class="col-md-4">
+          <div class="form-floating">
+            <input id="profile-new-password" type="password" autocomplete="new-password" class="form-control" placeholder="New password" [formField]="passwordForm.password" />
+            <label for="profile-new-password">New password</label>
+          </div>
           <div class="form-text">At least 12 characters.</div>
         </div>
-        <div class="col-md-4"><label for="profile-confirm-password" class="form-label">Confirm new password</label>
-          <input id="profile-confirm-password" type="password" autocomplete="new-password" class="form-control" [formField]="passwordForm.confirmation" />
+        <div class="col-md-4">
+          <div class="form-floating">
+            <input id="profile-confirm-password" type="password" autocomplete="new-password" class="form-control" placeholder="Confirm new password" [formField]="passwordForm.confirmation" />
+            <label for="profile-confirm-password">Confirm new password</label>
+          </div>
         </div>
         <div class="col-12"><button id="profile-change-password" class="btn btn-outline-primary">Change password</button></div>
       </fieldset>
     </form>
   </div></section>
 </div>
+
+@if (ssoAvailable() && auth.session()?.user?.hasPassword && !auth.session()?.user?.ssoLinked) {
+  <section class="card mt-4"><div class="card-body">
+    <h2 class="h5">Link single sign-on</h2>
+    <p>Confirm your local password, then sign in with your identity provider to link it to this account.</p>
+    <form (submit)="linkSso($event)">
+      <label for="profile-link-password" class="form-label">Current password</label>
+      <input id="profile-link-password" type="password" autocomplete="current-password" class="form-control mb-3" [formField]="linkForm.currentPassword" />
+      <button id="profile-link-sso" class="btn btn-outline-primary" [disabled]="busy() || !linkPassword().currentPassword">Link single sign-on</button>
+    </form>
+  </div></section>
+}

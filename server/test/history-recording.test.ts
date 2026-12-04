@@ -4,6 +4,7 @@ import { Pool, type PoolClient } from 'pg';
 import { bootstrapDatabase } from '../src/bootstrap.ts';
 import { withPostgres } from './postgres.ts';
 import { pruneHistory, reconcileServiceHistory, recordAvailabilityObservation, type AvailabilityObservation } from '../src/history/recording.ts';
+import { historyPrunePayload } from '../src/server-jobs/payloads.ts';
 
 const good = { up: true,status: 200,error: null,durationMs: 20 };
 const bad = { up: false,status: 503,error: 'HTTP 503',durationMs: 50 };
@@ -211,6 +212,46 @@ test('compact availability recording and configurable pruning', { timeout: 120_0
         assert.equal((await pool.query('SELECT count(*)::integer n FROM "Service" WHERE "availabilityPrunedBefore" IS NOT NULL')).rows[0].n,3);
         assert.equal((await pool.query('SELECT count(*)::integer n FROM "AvailabilityInterval"')).rows[0].n,0);
       });
+
+      await t.test('an absolute cutoff deletes closed history even when retention would keep it', async () => {
+        await reset();
+        const now = new Date();
+        const days = (n: number) => new Date(now.getTime() - n * 86_400_000);
+        const cutoff = days(7);
+        await pool.query(`UPDATE "Dashboard" SET "availabilityRetentionDays"=NULL,"hourlyRetentionDays"=NULL,"dailyRetentionDays"=NULL,"checkIntervalSeconds"=864000,"historyStartedAt"=$2 WHERE id=$1`, [dashboardId, days(30)]);
+        await pool.query('UPDATE "Service" SET "historyStartedAt"=$2 WHERE id=$1', [serviceId, days(30)]);
+        await transaction(async client => {
+          await recordAvailabilityObservation(client, serviceId, observation(), days(20));
+          await recordAvailabilityObservation(client, serviceId, observation(bad), days(10));
+          await recordAvailabilityObservation(client, serviceId, observation(), days(3));
+        });
+        await pool.query(`INSERT INTO "ServiceConfiguration" ("serviceId",revision,host,port,http,https,"httpPath","createdAt") VALUES ($1,0,'old.test',80,true,false,'',$2),($1,9,'recent.test',80,true,false,'',$3)`, [serviceId, days(30), days(1)]);
+        let guard = 0;
+        let removed = 0;
+        do {
+          removed = await pruneHistory(pool, 50, cutoff);
+          guard += 1;
+        } while (removed > 0 && guard < 20);
+        assert.ok(guard < 20);
+        const rows = await intervals();
+        assert.equal(rows.filter(row => row.endedAt && row.endedAt <= cutoff).length, 0);
+        assert.ok(rows.some(row => row.state === 'down' && row.startedAt < cutoff && row.endedAt > cutoff));
+        assert.equal(rows.filter(row => row.endedAt === null).length, 1);
+        assert.equal((await pool.query('SELECT "availabilityPrunedBefore" FROM "Service" WHERE id=$1', [serviceId])).rows[0].availabilityPrunedBefore.getTime(), cutoff.getTime());
+        assert.equal((await pool.query(`SELECT count(*)::integer n FROM "PerformanceAggregate" WHERE resolution='hour' AND "bucketStart" + interval '1 hour' <= $1`, [cutoff])).rows[0].n, 0);
+        assert.ok((await pool.query(`SELECT count(*)::integer n FROM "PerformanceAggregate" WHERE resolution='hour'`)).rows[0].n > 0);
+        assert.equal((await pool.query('SELECT count(*)::integer n FROM "ServiceConfiguration" WHERE revision=0')).rows[0].n, 0);
+        assert.equal((await pool.query('SELECT count(*)::integer n FROM "ServiceConfiguration" WHERE revision=9')).rows[0].n, 1);
+        assert.equal(await pruneHistory(pool, 50, cutoff), 0);
+      });
     } finally { await pool.end(); }
   });
+});
+
+test('history prune payload accepts an absolute cutoff', () => {
+  assert.deepEqual(historyPrunePayload({}), { batchSize: 1000 });
+  assert.deepEqual(historyPrunePayload({ batchSize: 10 }), { batchSize: 10 });
+  assert.deepEqual(historyPrunePayload({ batchSize: 10, olderThan: '2026-01-02T03:04:05Z' }), { batchSize: 10, olderThan: '2026-01-02T03:04:05.000Z' });
+  assert.throws(() => historyPrunePayload({ olderThan: 'nope' }), /olderThan/);
+  assert.throws(() => historyPrunePayload({ batchSize: 0 }), /batchSize/);
 });

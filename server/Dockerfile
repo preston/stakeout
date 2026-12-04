@@ -6,12 +6,12 @@ COPY package.json package-lock.json ./
 COPY core/package.json ./core/
 COPY server/package.json ./server/
 COPY ui/package.json ./ui/
-RUN npm ci --ignore-scripts --workspace=@stakeout/core --workspace=@stakeout/server --include-workspace-root
+RUN npm ci --no-audit --ignore-scripts --workspace=@stakeout/core --workspace=@stakeout/server --include-workspace-root
 COPY core ./core
 COPY server ./server
 ENV STAKEOUT_SERVER_DATABASE_URL=postgresql://build:build@127.0.0.1:5432/build
 RUN npm run build --workspace=@stakeout/core && npm run build --workspace=@stakeout/server \
-    && npm prune --omit=dev --ignore-scripts --workspace=@stakeout/core --workspace=@stakeout/server --include-workspace-root \
+    && npm prune --no-audit --omit=dev --ignore-scripts --workspace=@stakeout/core --workspace=@stakeout/server --include-workspace-root \
     && mkdir -p server/node_modules
 
 FROM node:26-trixie-slim

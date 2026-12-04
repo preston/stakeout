@@ -11,16 +11,18 @@ import {
   viewChild,
 } from '@angular/core';
 import { DOCUMENT } from '@angular/common';
+import { HttpErrorResponse } from '@angular/common/http';
 import { HistoryService } from '../../core/services/history.service';
 import type { HistoryServiceSummary } from '../../core/models/history.model';
 import { HistoryPanelComponent, type HistoryView } from '../history/history-panel.component';
-import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute } from '@angular/router';
+import { rxResource, takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router, RouterLink, convertToParamMap } from '@angular/router';
 import { map, switchMap, of, tap, catchError } from 'rxjs';
 import { v4 as uuidv4 } from 'uuid';
 import { NgToastService } from 'ng-angular-popup';
 import { ServiceService } from '../../core/services/service.service';
 import { Dashboard } from '../../core/models/dashboard.model';
+import { AuthService } from '../../core/services/auth.service';
 import { MonitoredService } from '../../core/models/monitored-service.model';
 import { DashboardService } from '../../core/services/dashboard.service';
 import { SettingsService } from '../../core/services/settings.service';
@@ -39,6 +41,7 @@ const REFRESH_OPTIONS = [
 
 interface DashboardLoadResult {
   dashboard: Dashboard;
+  account: number;
   services: MonitoredService[];
 }
 
@@ -48,14 +51,17 @@ interface DashboardLoadResult {
   templateUrl: './dashboard.component.html',
   styleUrl: './dashboard.component.scss',
   standalone: true,
-  imports: [TimeAgoPipe, ServiceCardComponent, ScreenshotViewerComponent, HistoryPanelComponent],
+  imports: [TimeAgoPipe, ServiceCardComponent, ScreenshotViewerComponent, HistoryPanelComponent, RouterLink],
 })
 export class DashboardComponent {
   private readonly route = inject(ActivatedRoute);
+  protected readonly router = inject(Router);
+  protected readonly auth = inject(AuthService);
   private readonly historyService = inject(HistoryService);
   private readonly document = inject(DOCUMENT);
   private readonly historyPanel = viewChild(HistoryPanelComponent);
   readonly historyView = signal<HistoryView>((this.route.snapshot?.queryParamMap?.get('view') as HistoryView) ?? 'overview');
+  readonly kiosk = toSignal((this.route.queryParamMap ?? of(convertToParamMap({}))).pipe(map(params => params.get('kiosk') === 'true')), { initialValue: this.route.snapshot?.queryParamMap?.get('kiosk') === 'true' });
   readonly historyRows = signal<HistoryServiceSummary[]>([]);
   readonly visibleServiceIds = signal<string[] | null>(null);
   private lastDemandAt = 0;
@@ -74,9 +80,14 @@ export class DashboardComponent {
   readonly order = computed(() => this.settingsService.settings().serviceOrder);
   readonly editing = signal<Record<string, boolean>>({});
   readonly lastReload = signal(0);
+  readonly lastAttempt = signal(0);
+  readonly servicesStale = signal(false);
+  readonly accessLost = signal(false);
   readonly loadFailed = signal(false);
+  readonly notFound = signal(false);
   private readonly lastSuccessfulData = signal<DashboardLoadResult | undefined>(undefined);
   readonly selectedServiceId = signal<string | null>(null);
+  readonly selectedCapture = signal<'live'|'failure'>('live');
 
   readonly refreshOptions = computed(() => {
     const opts = [...REFRESH_OPTIONS];
@@ -105,6 +116,8 @@ export class DashboardComponent {
       }
       return {
         id,
+        account: this.auth.accountVersion(),
+        ids: this.visibleServiceIds()?.join(',') ?? null,
         sort: this.sort(),
         order: this.order(),
         screenshots: this.settingsService.screenshots(),
@@ -115,7 +128,10 @@ export class DashboardComponent {
         this.loadFailed.set(false);
         return of(undefined);
       }
+      this.lastAttempt.set(Date.now());
       this.loadFailed.set(false);
+      this.notFound.set(false);
+      this.accessLost.set(false);
       return this.dashboardService.get(params.id).pipe(
         switchMap((dashboard) =>
           this.serviceService
@@ -123,13 +139,21 @@ export class DashboardComponent {
               dashboard,
               params.screenshots,
               params.sort,
-              params.order
+              params.order,
+              params.ids === null ? {} : {ids: params.ids.split(',').filter(Boolean)}
             )
             .pipe(
               map(
-                (services): DashboardLoadResult => ({ dashboard, services })
+                (services): DashboardLoadResult => ({ dashboard, services, account: params.account })
               ),
+              tap(data => {
+                if (params.account !== this.auth.accountVersion()) return;
+                this.servicesStale.set(false); this.lastSuccessfulData.set(data); this.lastReload.set(Date.now());
+              }),
               catchError((e) => {
+                if ([401,403,404].includes(e.status)) { this.clearProtectedData(e.status); return of(undefined); }
+                this.servicesStale.set(true);
+                this.loadFailed.set(true);
                 if (!this.toastErrorService.checkAccessDenied(e)) {
                   this.toastService.danger(
                     this.serviceService.formatErrorsTextFromResponse(e),
@@ -137,17 +161,16 @@ export class DashboardComponent {
                   );
                 }
                 const previous = this.lastSuccessfulData();
-                return of({ dashboard, services: previous?.dashboard.id === dashboard.id ? previous.services : [] });
+                return of(previous?.dashboard.id === dashboard.id && previous.account === params.account ? previous : undefined);
               })
             )
         ),
-        tap((data) => {
-          this.lastSuccessfulData.set(data);
-          this.lastReload.set(Date.now());
-        }),
         catchError((e) => {
+          if ([401,403,404].includes(e.status)) this.clearProtectedData(e.status);
           this.loadFailed.set(true);
-          if (!this.toastErrorService.checkAccessDenied(e)) {
+          const missing = e instanceof HttpErrorResponse && e.status === 404;
+          this.notFound.set(missing);
+          if (!missing && !this.toastErrorService.checkAccessDenied(e)) {
             this.toastService.danger(
               this.dashboardService.formatErrorsTextFromResponse(e),
               'Could not load dashboard.'
@@ -160,20 +183,37 @@ export class DashboardComponent {
     defaultValue: undefined as DashboardLoadResult | undefined,
   });
 
-  private readonly currentData = computed(() => this.dashboardData.value() ??
-    (this.lastSuccessfulData()?.dashboard.id === this.routeId.value() ? this.lastSuccessfulData() : undefined));
+  private readonly currentData = computed(() => {
+    if (this.accessLost()) return undefined;
+    const current = this.dashboardData.value();
+    if (current?.account === this.auth.accountVersion() && current.dashboard.id === this.routeId.value()) return current;
+    const previous = this.lastSuccessfulData();
+    return previous?.account === this.auth.accountVersion() && previous.dashboard.id === this.routeId.value() ? previous : undefined;
+  });
   readonly loadedDashboard = () => this.currentData()?.dashboard;
   readonly services = () => this.currentData()?.services ?? [];
   readonly visibleServices = computed(() => {
     const ids = this.visibleServiceIds();
-    return ids ? this.services().filter(service => ids.includes(service.id)) : this.services().slice(0, 100);
+    return ids ? ids.flatMap(id => this.services().filter(service => service.id === id)) : this.services().slice(0, 100);
   });
-  readonly selectedService = computed(() => this.settingsService.screenshots()
-    ? this.services().find(service => service.id === this.selectedServiceId()) ?? null : null);
+  readonly selectedService = computed(() => {
+    if (!this.settingsService.screenshots()) return null;
+    const service = this.services().find(service => service.id === this.selectedServiceId());
+    return service ? this.selectedCapture() === 'failure' ? {...service, name: service.name + ' incident screenshot', screenshot: service.failure_screenshot ?? null} : service : null;
+  });
+  openScreenshot(id: string, failure = false): void { this.selectedCapture.set(failure ? 'failure' : 'live'); this.selectedServiceId.set(id); }
   readonly loading = () => this.dashboardData.isLoading();
   readonly loaded = () => this.loadedDashboard() != null;
 
   constructor() {
+    effect(() => {
+      const id = this.routeId.value(); const account = this.auth.accountVersion();
+      untracked(() => {
+        const cached = this.lastSuccessfulData();
+        if (cached && (cached.account !== account || cached.dashboard.id !== id)) this.lastSuccessfulData.set(undefined);
+        this.selectedServiceId.set(null); this.historyRows.set([]); this.visibleServiceIds.set(null); this.accessLost.set(false);
+      });
+    });
     effect(() => {
       if (!this.settingsService.editable()) untracked(() => this.editing.set({}));
     });
@@ -190,7 +230,20 @@ export class DashboardComponent {
 
   historyFor(serviceId: string): HistoryServiceSummary | undefined { return this.historyRows().find(row => row.service_id === serviceId); }
 
-  openHistory(serviceId: string): void { this.historyPanel()?.openService(serviceId); }
+  openHistory(selection: string | {serviceId: string; period?: import('../../core/models/history.model').HistoryBucket}): void {
+    const {serviceId, period} = typeof selection === 'string' ? {serviceId: selection, period: undefined} : selection;
+    this.historyPanel()?.openService(serviceId, period);
+  }
+
+  setVisibleServiceIds(ids: string[]): void {
+    if (ids.join(',') !== this.visibleServiceIds()?.join(',')) this.visibleServiceIds.set(ids);
+  }
+
+  private clearProtectedData(status: number): void {
+    this.accessLost.set(true); this.notFound.set(status === 404);
+    this.lastSuccessfulData.set(undefined); this.selectedServiceId.set(null); this.historyRows.set([]);
+    if (this.auth.isAuthenticated()) void this.auth.refresh();
+  }
 
   sendScreenshotDemand(): void {
     const dashboard = this.loadedDashboard();
@@ -227,12 +280,17 @@ export class DashboardComponent {
   reloadIfNeeded(): void {
     const refreshMs = this.settingsService.settings().refreshIntervalMs;
     if (refreshMs <= 0) return;
-    if (this.lastReload() >= Date.now() - refreshMs) return;
+    if (this.lastAttempt() >= Date.now() - refreshMs || this.loading() || !this.pageVisible()) return;
     if (this.settingsService.editable()) return;
     this.dashboardData.reload();
   }
 
+  enterKiosk(): void {
+    void this.router.navigate([], { relativeTo: this.route, queryParams: { kiosk: 'true' }, queryParamsHandling: 'merge' });
+  }
+
   reload(): void {
+    if (this.loading()) return;
     this.dashboardData.reload();
   }
 

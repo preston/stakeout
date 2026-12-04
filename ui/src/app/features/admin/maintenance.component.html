@@ -1,0 +1,184 @@
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h2 class="h5 mb-0">Maintenance</h2>
+  <button id="maintenance-refresh" type="button" class="btn btn-sm btn-outline-secondary" (click)="load()" [disabled]="loading() || busy()">Refresh</button>
+</div>
+@if (error()) { <div id="maintenance-error" class="alert alert-danger" role="alert">{{ error() }}</div> }
+@if (message()) { <div id="maintenance-message" class="alert alert-success" role="status">{{ message() }}</div> }
+@if (workerHealthError()) { <div class="alert alert-danger" role="alert">Worker health unavailable: {{ workerHealthError() }}</div> }
+@if (workerHealth(); as health) {
+  <section id="worker-health" class="border rounded p-3 mb-4" aria-labelledby="worker-health-heading">
+    <h3 id="worker-health-heading" class="h6">Workers <span class="badge" [class.text-bg-success]="health.status === 'ok'" [class.text-bg-danger]="health.status !== 'ok'">{{ health.status }}</span></h3>
+    <p>{{ health.overdueChecks.count }} overdue observations@if (health.overdueChecks.oldestDueAt) { · oldest due {{ health.overdueChecks.oldestDueAt }} }</p>
+    @for (reason of health.reasons; track reason) { <p class="text-danger mb-1">{{ reason }}</p> }
+    <div class="table-responsive"><table class="table table-sm mb-0"><thead><tr><th>Worker</th><th>Health</th><th>Heartbeat</th><th>Job scheduler</th><th>Monitoring scheduler</th></tr></thead><tbody>
+      @for (worker of health.workers; track worker.id) { <tr><td>{{ worker.hostname }} / {{ worker.pid }}<br><small>{{ worker.id }}</small></td><td>{{ worker.stoppedAt ? 'Stopped' : worker.healthy ? 'Healthy' : 'Stale' }}</td><td>{{ worker.heartbeatAt }}</td><td>{{ worker.schedulerSucceededAt || 'No checkpoint' }}</td><td>{{ worker.monitoringSchedulerSucceededAt || 'No checkpoint' }}</td></tr> }
+      @empty { <tr><td colspan="5">No worker heartbeats.</td></tr> }
+    </tbody></table></div>
+  </section>
+}
+@if (activeJob(); as job) {
+  <div id="maintenance-active-job" class="border rounded p-3 mb-4">
+    <div class="d-flex justify-content-between gap-2">
+      <strong>{{ job.jobType }}</strong>
+      <span class="badge text-bg-secondary">{{ job.status }}</span>
+    </div>
+    <div class="progress my-2" role="progressbar" [attr.aria-valuenow]="job.progressPct" aria-valuemin="0" aria-valuemax="100">
+      <div class="progress-bar" [style.width.%]="job.progressPct">{{ job.progressPct }}%</div>
+    </div>
+    <p class="mb-2 text-secondary">{{ job.processedItems }}@if (job.totalItems) { / {{ job.totalItems }} }</p>
+    @if (job.errorMessage) { <p class="text-danger mb-2">{{ job.errorMessage }}</p> }
+    @if (job.result?.['pending'] === true) { <p class="mb-2">Stopped with work still remaining. Run it again to continue.</p> }
+    @if (job.status === 'pending' || job.status === 'running') {
+      <button type="button" class="btn btn-sm btn-outline-danger" (click)="cancelJob()" [disabled]="busy()">Cancel</button>
+    }
+    <a class="btn btn-sm btn-link" [routerLink]="['/system/jobs']">Open jobs</a>
+  </div>
+}
+@if (loading() && !report()) { <p>Loading maintenance report…</p> }
+@if (report(); as report) {
+  <p class="text-secondary">Generated {{ report.generatedAt }}</p>
+  <h3 class="h6">Service checks</h3>
+  <div class="row g-3 mb-3">
+    @for (row of report.checkQueue; track row.kind + row.status) {
+      <div class="col-6 col-md-4 col-xl-2">
+        <div [class]="checkCardClass(row.status, row.count)">
+          <div class="card-body">
+            <div class="text-capitalize" [class.text-secondary]="row.count === 0">{{ row.kind }} {{ row.status }}</div>
+            <div class="fs-4 mb-0" [class.text-secondary]="row.count === 0">{{ row.count }}</div>
+          </div>
+        </div>
+      </div>
+    } @empty {
+      <div class="col-12"><p class="text-secondary mb-0">None</p></div>
+    }
+  </div>
+  <h3 class="h6">Server jobs</h3>
+  <div class="row g-3 mb-4">
+    @for (status of ['pending', 'running', 'completed', 'failed', 'cancelled']; track status) {
+      <div class="col-6 col-md-4 col-xl">
+        <div [class]="jobCardClass(status, report.serverJobs.byStatus[status] || 0)">
+          <div class="card-body">
+            <div class="text-capitalize" [class.text-secondary]="!(report.serverJobs.byStatus[status])">{{ status }}</div>
+            <div class="fs-4 mb-0" [class.text-secondary]="!(report.serverJobs.byStatus[status])">{{ report.serverJobs.byStatus[status] || 0 }}</div>
+          </div>
+        </div>
+      </div>
+    }
+  </div>
+  <h3 class="h6">Storage</h3>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>Table</th><th class="text-end">Size</th><th class="text-end">Rows</th><th class="text-end">Estimate</th></tr></thead>
+      <tbody>
+        @for (table of report.tables; track table.name) {
+          <tr>
+            <td>{{ table.name }}</td>
+            <td class="text-end">{{ bytes(table.bytes) }}</td>
+            <td class="text-end">{{ table.rows === null ? '—' : table.rows }}</td>
+            <td class="text-end">{{ table.estimatedRows }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  <p>Screenshots: {{ report.screenshots.servicesWithScreenshots }} services, {{ bytes(report.screenshots.totalBytes) }} stored.</p>
+  <h3 class="h6">Dashboards</h3>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead>
+        <tr>
+          <th><button type="button" class="btn btn-sm p-0 border-0 bg-transparent fw-semibold" (click)="sortDashboards('name')">Name {{ sortMark('name') }}</button></th>
+          <th class="text-end"><button type="button" class="btn btn-sm p-0 border-0 bg-transparent fw-semibold" (click)="sortDashboards('services')">Services {{ sortMark('services') }}</button></th>
+          <th class="text-end"><button type="button" class="btn btn-sm p-0 border-0 bg-transparent fw-semibold" (click)="sortDashboards('closedIntervals')">Closed intervals {{ sortMark('closedIntervals') }}</button></th>
+          <th class="text-end"><button type="button" class="btn btn-sm p-0 border-0 bg-transparent fw-semibold" (click)="sortDashboards('aggregates')">Aggregates {{ sortMark('aggregates') }}</button></th>
+          <th>Retention</th>
+          <th><button type="button" class="btn btn-sm p-0 border-0 bg-transparent fw-semibold" (click)="sortDashboards('pruneLagging')">Prune {{ sortMark('pruneLagging') }}</button></th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (dashboard of pagedDashboards(); track dashboard.id) {
+          <tr>
+            <td>{{ dashboard.name || 'Untitled' }}</td>
+            <td class="text-end">{{ dashboard.services }}</td>
+            <td class="text-end">{{ dashboard.closedIntervals }}</td>
+            <td class="text-end">{{ dashboard.aggregates }}</td>
+            <td>H {{ retention(dashboard.hourlyRetentionDays) }} · D {{ retention(dashboard.dailyRetentionDays) }} · A {{ retention(dashboard.availabilityRetentionDays) }}</td>
+            <td>{{ dashboard.pruneLagging ? 'Lagging' : 'Current' }}</td>
+          </tr>
+        } @empty { <tr><td colspan="6">No dashboards.</td></tr> }
+      </tbody>
+    </table>
+  </div>
+  @if (dashboardPageCount() > 1) {
+    <nav class="pagination-controls d-flex justify-content-center align-items-center gap-3 my-3 small" aria-label="Dashboard pages">
+      <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="visibleDashboardPage() <= 1" (click)="setDashboardPage(visibleDashboardPage() - 1)">Previous</button>
+      <span>Page {{ visibleDashboardPage() }} of {{ dashboardPageCount() }} · {{ dashboardTotal() }} dashboards</span>
+      <button type="button" class="btn btn-sm btn-outline-secondary" [disabled]="visibleDashboardPage() >= dashboardPageCount()" (click)="setDashboardPage(visibleDashboardPage() + 1)">Next</button>
+    </nav>
+  }
+  <h3 class="h6 mt-4">Actions</h3>
+  <form class="row g-3 align-items-end mb-3" (submit)="$event.preventDefault(); pruneHistory()">
+    <div class="col-12 col-md-4">
+      <div class="form-floating">
+        <input id="maintenance-prune-before" type="datetime-local" class="form-control" placeholder="Older than" [value]="olderThan()" (input)="olderThan.set($any($event.target).value)" />
+        <label for="maintenance-prune-before">Older than</label>
+      </div>
+    </div>
+    <div class="col-12 col-md-4">
+      <button id="maintenance-prune-history" type="submit" class="btn btn-primary" [disabled]="busy()">Prune history</button>
+    </div>
+  </form>
+  <form class="row g-3 align-items-end" (submit)="$event.preventDefault(); clearScreenshots()">
+    <div class="col-12 col-md-3">
+      <div class="form-floating">
+        <select id="maintenance-screenshot-scope" class="form-select" [value]="scope()" (change)="setScope($any($event.target).value)">
+          <option value="all">All services</option>
+          <option value="dashboard">One dashboard</option>
+          <option value="service">One service</option>
+        </select>
+        <label for="maintenance-screenshot-scope">Screenshot scope</label>
+      </div>
+    </div>
+    @if (scope() === 'dashboard' || scope() === 'service') {
+      <div class="col-12 col-md-4">
+        <div class="position-relative">
+          <div class="form-floating">
+            <input id="maintenance-dashboard" class="form-control" placeholder="Dashboard" autocomplete="off" role="combobox" aria-autocomplete="list" [attr.aria-expanded]="dashboardOpen()" [value]="dashboardQuery()" (input)="dashboardQueryChanged($any($event.target).value)" (focus)="dashboardOpen.set(true)" (blur)="closeDashboardSoon()" />
+            <label for="maintenance-dashboard">Dashboard</label>
+          </div>
+          @if (dashboardOpen()) {
+            <div class="list-group position-absolute w-100 border" style="z-index: 5; max-height: 16rem; overflow: auto" role="listbox">
+              @for (dashboard of dashboardMatches(); track dashboard.id) {
+                <button type="button" class="list-group-item list-group-item-action" role="option" (mousedown)="$event.preventDefault(); chooseDashboard(dashboard)">{{ dashboard.name || 'Untitled' }}</button>
+              } @empty { <div class="list-group-item text-secondary">No matches</div> }
+            </div>
+          }
+        </div>
+      </div>
+    }
+    @if (scope() === 'service') {
+      <div class="col-12 col-md-4">
+        <div class="position-relative">
+          <div class="form-floating">
+            <input id="maintenance-service" class="form-control" placeholder="Service" autocomplete="off" role="combobox" aria-autocomplete="list" [attr.aria-expanded]="serviceOpen()" [disabled]="!dashboardId()" [value]="serviceQuery()" (input)="serviceQueryChanged($any($event.target).value)" (focus)="serviceOpen.set(true)" (blur)="closeServiceSoon()" />
+            <label for="maintenance-service">Service</label>
+          </div>
+          @if (serviceOpen() && dashboardId()) {
+            <div class="list-group position-absolute w-100 border" style="z-index: 5; max-height: 16rem; overflow: auto" role="listbox">
+              @if (serviceSearching()) { <div class="list-group-item text-secondary">Searching…</div> }
+              @for (service of serviceHits(); track service.id) {
+                <button type="button" class="list-group-item list-group-item-action" role="option" (mousedown)="$event.preventDefault(); chooseService(service)">{{ service.name }} <small class="text-secondary">{{ service.host }}</small></button>
+              }
+              @if (!serviceSearching() && !serviceHits().length) {
+                <div class="list-group-item text-secondary">{{ serviceQuery().trim() ? 'No matches' : 'Type to search' }}</div>
+              }
+            </div>
+          }
+        </div>
+      </div>
+    }
+    <div class="col-12 col-md-3">
+      <button id="maintenance-clear-screenshots" type="submit" class="btn btn-outline-danger" [disabled]="busy()">Clear screenshots</button>
+    </div>
+  </form>
+}

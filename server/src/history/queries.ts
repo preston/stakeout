@@ -123,11 +123,9 @@ function performanceColumns(group: boolean): Prisma.Sql {
     sum(a."httpsCount") AS https_count,sum(a."httpsFailures") AS https_failures,sum(a."httpsResponseCount") AS https_response_count,sum(a."httpsDurationSum") AS https_duration_sum,min(a."httpsDurationMin") AS https_duration_min,max(a."httpsDurationMax") AS https_duration_max`;
 }
 
-export async function dashboardHistory(prisma: HistoryQueryClient, dashboardId: string, filters: HistoryFilters): Promise<HistoryResponse> {
-  if (!await prisma.dashboard.findUnique({ where: { id: dashboardId }, select: { id: true } })) notFound();
+function serviceStatistics(filters: HistoryFilters): Prisma.Sql {
   const duration = filters.to.getTime() - filters.from.getTime();
-  const base = sources(dashboardId, filters);
-  const serviceStats = Prisma.sql`SELECT s.*, ${duration}::double precision AS total_ms,
+  return Prisma.sql`SELECT s.*, ${duration}::double precision AS total_ms,
     coalesce(sum(extract(epoch FROM (least(e.ended_at,${filters.to})-greatest(e.started_at,${filters.from})))*1000) FILTER (WHERE e.state='up'),0) AS up_ms,
     coalesce(sum(extract(epoch FROM (least(e.ended_at,${filters.to})-greatest(e.started_at,${filters.from})))*1000) FILTER (WHERE e.state='degraded'),0) AS degraded_ms,
     coalesce(sum(extract(epoch FROM (least(e.ended_at,${filters.to})-greatest(e.started_at,${filters.from})))*1000) FILTER (WHERE e.state='down'),0) AS down_ms,
@@ -135,9 +133,19 @@ export async function dashboardHistory(prisma: HistoryQueryClient, dashboardId: 
     coalesce(sum(extract(epoch FROM (least(e.ended_at,${filters.to})-greatest(e.started_at,${filters.from})))*1000) FILTER (WHERE e.state='paused'),0) AS paused_ms,
     count(e.id) FILTER (WHERE e.state IN ('down','degraded') AND (e.previous_state IS NULL OR e.previous_state NOT IN ('down','degraded') OR e.previous_end<>e.started_at OR e.previous_configuration IS DISTINCT FROM e.configuration_id)) AS outage_count
     FROM selected s LEFT JOIN ordered e ON e.service_id=s.id GROUP BY s.id,s.name,s.host,s."historyStartedAt",s."availabilityPrunedBefore",s."checkedAt",s."hourlyRetentionDays",s."dailyRetentionDays",s.current_state`;
+}
+function serviceSort(filters: HistoryFilters): Prisma.Sql {
   const sortColumns: Record<string, string> = { name: 'name', state: 'current_state', current_state: 'current_state', uptime: 'uptime', uptime_percent: 'uptime', downtime: 'downtime', down_ms: 'downtime', outage_count: 'outage_count', latest_check_at: 'checkedAt', response_ms: 'response_ms' };
   const sort = sortColumns[filters.sort] ?? 'name';
-  const sortSql = sort === 'response_ms' ? Prisma.sql`(SELECT sum(a."httpDurationSum"+a."httpsDurationSum")/nullif(sum(a."httpResponseCount"+a."httpsResponseCount"),0) FROM retained_performance a WHERE a."serviceId"=stats.id)` : sort === 'uptime' ? Prisma.sql`up_ms/nullif(up_ms+degraded_ms+down_ms,0)` : sort === 'downtime' ? Prisma.sql`down_ms+degraded_ms` : Prisma.raw(`"${sort}"`);
+  return sort === 'response_ms' ? Prisma.sql`(SELECT sum(a."httpDurationSum"+a."httpsDurationSum")/nullif(sum(a."httpResponseCount"+a."httpsResponseCount"),0) FROM retained_performance a WHERE a."serviceId"=stats.id)` : sort === 'uptime' ? Prisma.sql`up_ms/nullif(up_ms+degraded_ms+down_ms,0)` : sort === 'downtime' ? Prisma.sql`down_ms+degraded_ms` : Prisma.raw(`"${sort}"`);
+}
+
+export async function dashboardHistory(prisma: HistoryQueryClient, dashboardId: string, filters: HistoryFilters): Promise<HistoryResponse> {
+  if (!await prisma.dashboard.findUnique({ where: { id: dashboardId }, select: { id: true } })) notFound();
+  const duration = filters.to.getTime() - filters.from.getTime();
+  const base = sources(dashboardId, filters);
+  const serviceStats = serviceStatistics(filters);
+  const sortSql = serviceSort(filters);
   const [rows, totals] = await Promise.all([
     prisma.$queryRaw<Record<string, unknown>[]>(Prisma.sql`${base}, stats AS (${serviceStats}) SELECT * FROM stats ORDER BY ${sortSql} ${Prisma.raw(filters.order)} NULLS LAST,id LIMIT ${filters.limit} OFFSET ${(filters.page - 1) * filters.limit}`),
     prisma.$queryRaw<Record<string, unknown>[]>(Prisma.sql`${base}, stats AS (${serviceStats}) SELECT count(*) AS total,count(*) FILTER(WHERE current_state='up') AS count_up,count(*) FILTER(WHERE current_state='degraded') AS count_degraded,count(*) FILTER(WHERE current_state='down') AS count_down,count(*) FILTER(WHERE current_state='unknown') AS count_unknown,count(*) FILTER(WHERE current_state='paused') AS count_paused,sum(total_ms) AS total_ms,sum(up_ms) AS up_ms,sum(degraded_ms) AS degraded_ms,sum(down_ms) AS down_ms,sum(unknown_ms) AS unknown_ms,sum(paused_ms) AS paused_ms,sum(outage_count) AS outage_count FROM stats`),
@@ -188,6 +196,29 @@ export async function dashboardEvents(prisma: HistoryQueryClient, dashboardId: s
   return { from: filters.from.toISOString(), to: filters.to.toISOString(), generated_at: filters.now.toISOString(), events: rows.map(row => ({ id: String(row.id), service_id: String(row.service_id), service_name: String(row.service_name), at: (row.event_at as Date).toISOString(), state: row.state as EventsResponse['events'][number]['state'], previous_state: row.preceding as EventsResponse['events'][number]['previous_state'], kind: String(row.event_kind), reason: row.reason as string | null, configuration_id: String(row.configuration_id) })), pagination: pagination(Number(count[0]?.total ?? 0), filters) };
 }
 
+/** Export pages deliberately omit interactive timelines, counts and dashboard totals. */
+export async function exportServiceRows(prisma: HistoryQueryClient, dashboardId: string, filters: HistoryFilters) {
+  const base = sources(dashboardId, filters);
+  const rows = await prisma.$queryRaw<Record<string, unknown>[]>(Prisma.sql`${base}, stats AS (${serviceStatistics(filters)}),
+    page AS (SELECT * FROM stats ORDER BY ${serviceSort(filters)} ${Prisma.raw(filters.order)} NULLS LAST,id LIMIT ${filters.limit} OFFSET ${(filters.page-1)*filters.limit})
+    SELECT stats.*,p.http_count,p.https_count,p.http_response_count,p.https_response_count,p.http_duration_sum,p.https_duration_sum FROM page stats
+    LEFT JOIN LATERAL (SELECT ${performanceColumns(false)} FROM retained_performance a WHERE a."serviceId"=stats.id) p ON true
+    ORDER BY ${serviceSort(filters)} ${Prisma.raw(filters.order)} NULLS LAST,id`);
+  return rows.map(row => ({ service_id: String(row.id), name: String(row.name), host: String(row.host), current_state: String(row.current_state),
+    statistics: statistics(row), latest_check_at: row.checkedAt instanceof Date ? row.checkedAt.toISOString() : null,
+    performance: {http: protocol(row,'http'),https: protocol(row,'https')} }));
+}
+export async function exportEventRows(prisma: HistoryQueryClient, dashboardId: string, filters: HistoryFilters) {
+  const rows = await prisma.$queryRaw<Record<string, unknown>[]>(Prisma.sql`${sources(dashboardId,filters,undefined,false)}
+    SELECT e.*,s.name AS service_name,
+      (SELECT i.state FROM "AvailabilityInterval" i WHERE i."serviceId"=e.service_id AND i."startedAt"<e.event_at ORDER BY i."startedAt" DESC LIMIT 1) AS preceding
+    FROM effective e JOIN selected s ON s.id=e.service_id
+    WHERE e.event_at>=${filters.from} AND e.event_at<${filters.to} ${filters.state ? Prisma.sql`AND e.state=${filters.state}` : Prisma.empty}
+    ORDER BY e.event_at DESC,e.id DESC LIMIT ${filters.limit} OFFSET ${(filters.page-1)*filters.limit}`);
+  return rows.map(row => ({ id: String(row.id),service_id: String(row.service_id),service_name: String(row.service_name),at: (row.event_at as Date).toISOString(),
+    state: row.state,previous_state: row.preceding,kind: row.event_kind,reason: row.reason,configuration_id: row.configuration_id }));
+}
+
 export async function serviceHistory(prisma: HistoryQueryClient, dashboardId: string, serviceId: string, filters: HistoryFilters): Promise<ServiceHistoryResponse> {
   const own = { ...filters, serviceIds: [serviceId], state: undefined };
   const summary = await dashboardHistory(prisma, dashboardId, { ...own, page: 1 });
@@ -206,7 +237,7 @@ export async function serviceHistory(prisma: HistoryQueryClient, dashboardId: st
   const outagePage = filters.outagePage ?? 1;
   const outagesQuery = Prisma.sql`${outageBase}, marked AS (SELECT *,sum(CASE WHEN state NOT IN ('down','degraded') OR previous_state IS NULL OR previous_state NOT IN ('down','degraded') OR previous_end<>started_at OR previous_configuration IS DISTINCT FROM configuration_id THEN 1 ELSE 0 END) OVER (ORDER BY started_at,id) AS island FROM ordered), outages AS (SELECT min(started_at) AS start,max(ended_at) AS finish,bool_or(open) AS ongoing,array_agg(configuration_id ORDER BY started_at DESC) AS configs FROM marked WHERE state IN ('down','degraded') GROUP BY island)`;
   const [intervalRows, counts, aggregateRows, outageRows, outageCounts] = await Promise.all([
-    prisma.$queryRaw<Record<string, unknown>[]>(Prisma.sql`${base} SELECT e.*,c.revision,c.host,c.port,c.http,c.https,c."httpPath",c."httpXquery",
+    prisma.$queryRaw<Record<string, unknown>[]>(Prisma.sql`${base} SELECT e.*,c.revision,c.host,c.port,c.http,c.https,c."httpPath",c."bodyAssertKind",c."bodyAssertExpression",c."bodyAssertExpected",
       ${filters.eventId ? Prisma.sql`(SELECT i.state FROM "AvailabilityInterval" i WHERE i."serviceId"=e.service_id AND i."startedAt"<e.event_at ORDER BY i."startedAt" DESC LIMIT 1)` : Prisma.sql`null::text`} AS preceding
       FROM effective e LEFT JOIN "ServiceConfiguration" c ON c.id=e.configuration_id ${eventFilter} ORDER BY e.started_at DESC,e.id DESC LIMIT ${filters.limit} OFFSET ${(intervalPage-1)*filters.limit}`),
     prisma.$queryRaw<{ total: bigint }[]>(Prisma.sql`${base} SELECT count(*) AS total FROM effective e ${eventFilter}`),
@@ -217,7 +248,7 @@ export async function serviceHistory(prisma: HistoryQueryClient, dashboardId: st
       SELECT o.*,(SELECT CASE WHEN n.configuration_id IS DISTINCT FROM o.configs[1] THEN 'target_changed' WHEN n.state IN ('unknown','paused') THEN n.state ELSE null END FROM effective n WHERE n.started_at>=o.finish ORDER BY n.started_at LIMIT 1) AS interrupted FROM outages o WHERE o.finish>${filters.from} ORDER BY start DESC LIMIT ${filters.limit} OFFSET ${(outagePage-1)*filters.limit}`),
     prisma.$queryRaw<{ total: bigint }[]>(Prisma.sql`${outagesQuery} SELECT count(*) AS total FROM outages WHERE finish>${filters.from}`),
   ]);
-  const intervals: HistoryInterval[] = intervalRows.map(row => ({ id: String(row.id), from: (row.started_at as Date).toISOString(), to: (row.ended_at as Date).toISOString(), last_observed_at: row.last_observed_at instanceof Date ? row.last_observed_at.toISOString() : null, state: row.state as HistoryInterval['state'], http_state: row.http_state as HistoryInterval['http_state'], https_state: row.https_state as HistoryInterval['https_state'], reason: row.reason as string | null, http_status: row.http_status as number | null, https_status: row.https_status as number | null, http_error: row.http_error as string | null, https_error: row.https_error as string | null, event_kind: String(row.event_kind), configuration: { id: String(row.configuration_id), revision: Number(row.revision), host: String(row.host), port: Number(row.port), http: Boolean(row.http), https: Boolean(row.https), http_path: String(row.httpPath), http_xquery: row.httpXquery as string | null } }));
+  const intervals: HistoryInterval[] = intervalRows.map(row => ({ id: String(row.id), from: (row.started_at as Date).toISOString(), to: (row.ended_at as Date).toISOString(), last_observed_at: row.last_observed_at instanceof Date ? row.last_observed_at.toISOString() : null, state: row.state as HistoryInterval['state'], http_state: row.http_state as HistoryInterval['http_state'], https_state: row.https_state as HistoryInterval['https_state'], reason: row.reason as string | null, http_status: row.http_status as number | null, https_status: row.https_status as number | null, http_error: row.http_error as string | null, https_error: row.https_error as string | null, event_kind: String(row.event_kind), configuration: { id: String(row.configuration_id), revision: Number(row.revision), host: String(row.host), port: Number(row.port), http: Boolean(row.http), https: Boolean(row.https), http_path: String(row.httpPath), body_assert_kind: row.bodyAssertKind as HistoryInterval['configuration']['body_assert_kind'], body_assert_expression: row.bodyAssertExpression as string | null, body_assert_expected: row.bodyAssertExpected as string | null } }));
   const resolutions = new Set(aggregateRows.flatMap(row => row.resolutions as string[]));
   const performance_buckets: HistoryPerformanceBucket[] = aggregateRows.map(row => ({ from: (row.start as Date).toISOString(), to: (row.finish as Date).toISOString(), http: protocol(row,'http'), https: protocol(row,'https') }));
   const outages: HistoryOutage[] = outageRows.map(row => ({ from: (row.start as Date).toISOString(), to: (row.finish as Date).toISOString(), ongoing: Boolean(row.ongoing) && (row.finish as Date)>=filters.to, interrupted_by: row.interrupted as HistoryOutage['interrupted_by'] }));

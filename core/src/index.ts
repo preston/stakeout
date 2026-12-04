@@ -1,7 +1,7 @@
 // Author: Preston Lee
 
 /** Public JSON attributes shared by the browser and HTTP API. */
-export interface DashboardAttributes extends Partial<import('./history.js').DashboardMonitoringSettings> {
+export interface DashboardAttributes extends Partial<import('./history.js').DashboardMonitoringSettings>, Partial<import('./history.js').DashboardAlertSettings> {
   id: string;
   name: string | null;
   created_at: string;
@@ -24,8 +24,10 @@ export interface ServiceAttributes {
   http_path: string;
   http_path_last: boolean | null;
   https_path_last: boolean | null;
-  http_xquery: string | null;
-  http_xquery_last: boolean | null;
+  body_assert_kind: 'text' | 'jsonpath' | 'xquery' | null;
+  body_assert_expression: string | null;
+  body_assert_expected: string | null;
+  body_assert_last: boolean | null;
   http_preview: boolean | null;
   checked_at: string | null;
   created_at: string;
@@ -33,15 +35,24 @@ export interface ServiceAttributes {
 }
 
 export interface ServiceDto extends ServiceAttributes {
-  http_screenshot?: string | null;
-  screenshot?: { preview_url: string; original_url: string } | null;
+  screenshot?: ScreenshotDto | null;
+  screenshot_status?: { last_attempt_at: string | null; last_error: string | null };
+  failure_screenshot?: (ScreenshotDto & { incident_id: string }) | null;
   path: string;
   url: string;
 }
 
-export interface ServiceMutationDto extends ServiceAttributes {
-  http_screenshot: string | null;
+export interface ScreenshotDto {
+  preview_url: string;
+  original_url: string;
+  captured_at: string | null;
+  last_attempt_at: string | null;
+  last_error: string | null;
+  stale: boolean;
 }
+
+export type ServiceMutationDto = ServiceDto;
+export interface ServiceListResponse { services: ServiceDto[]; pagination: import('./history.js').HistoryPagination; }
 
 export interface StatusDto {
   message: string;
@@ -53,4 +64,7 @@ export type ValidationErrors = Record<string, string[]>;
 
 export * from './account.js';
 export * from './history.js';
+export * from './privileges.js';
+export * from './rbac.js';
 export * from './service-url.js';
+export * from './administration.js';

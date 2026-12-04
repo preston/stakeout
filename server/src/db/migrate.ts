@@ -11,8 +11,7 @@ import type { Catalog } from './catalog.ts';
 
 export const SERVER_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 export const BASELINE = '0_legacy_baseline';
-export const LAST_RAILS_VERSION = '20260204210100';
-// Separate from Prisma's own lock; serialize the complete adoption workflow.
+// Separate from Prisma's own lock; serialize the complete migration workflow.
 export const BOOTSTRAP_LOCK = '684561113020261019';
 
 export interface BootstrapOptions {
@@ -59,11 +58,18 @@ function assertCatalog(actual: Catalog, expected: Catalog, state: string): void 
   if (difference) throw new Error(`Database schema does not match ${state}: ${difference}. Startup refused; no automatic repair is performed.`);
 }
 
-async function checkRailsVersion(client: Client): Promise<void> {
-  const rows = (await client.query<{ version: string }>('SELECT version FROM public.schema_migrations')).rows;
-  if (!rows.some(row => row.version === LAST_RAILS_VERSION) ||
-    rows.some(row => !/^\d+$/.test(row.version) || BigInt(row.version) > BigInt(LAST_RAILS_VERSION))) {
-    throw new Error(`Only the latest Rails schema (${LAST_RAILS_VERSION}) can be adopted. Startup refused.`);
+async function assertScimUsernameUniqueness(client: Client, applied: Migration[], available: Migration[]): Promise<void> {
+  if (!applied.some(migration => migration.name === '20261203180000_sso_rbac_scim')
+    || !available.slice(applied.length).some(migration => migration.name === '20261204000000_audit_remediation')) return;
+  // Run before Prisma writes a failed migration record; retain the transactional
+  // SQL check as protection against an old API writing during deployment.
+  const duplicates = await client.query<{ username: string; count: number; ids: string[] }>(`
+    SELECT lower("scimUsername") AS username, count(*)::int AS count, (array_agg(id ORDER BY id))[1:20] AS ids
+    FROM "User" WHERE "scimUsername" IS NOT NULL
+    GROUP BY lower("scimUsername") HAVING count(*) > 1 ORDER BY lower("scimUsername") LIMIT 20`);
+  if (duplicates.rows.length) {
+    const conflicts = duplicates.rows.map(row => `${JSON.stringify(row.username)} (${row.count} accounts; IDs: ${row.ids.join(', ')})`).join('; ');
+    throw new Error(`Duplicate SCIM usernames exist: ${conflicts}. Resolve the conflicting identities before migrating; accounts will not be merged.`);
   }
 }
 
@@ -132,14 +138,14 @@ async function runPrisma(databaseUrl: string, args: string[], timeoutMs: number,
   assertLock();
 }
 
-/** Validate, adopt if necessary, and migrate before any API or worker starts. */
+/** Validate existing Prisma history and apply forward migrations before API startup. */
 export async function bootstrapDatabase(databaseUrl: string, options: BootstrapOptions = {}): Promise<void> {
   const url = new URL(databaseUrl);
   if (!['postgres:', 'postgresql:'].includes(url.protocol) || (url.searchParams.get('schema') ?? 'public') !== 'public') {
     throw new Error('Stakeout migrations require a PostgreSQL URL using the public schema');
   }
   const available = await migrations();
-  if (available[0]?.name !== BASELINE) throw new Error('Missing legacy baseline migration');
+  if (available[0]?.name !== BASELINE) throw new Error('Missing initial migration');
   const client = new Client({ connectionString: databaseUrl, options: '-c timezone=UTC', connectionTimeoutMillis: 10_000 });
   let lockFailure: Error | undefined;
   let locked = false;
@@ -162,12 +168,9 @@ export async function bootstrapDatabase(databaseUrl: string, options: BootstrapO
     if (prefix.length) {
       assertCatalog(catalog, prefix.at(-1)!.catalog, prefix.at(-1)!.name);
     } else if (!isEmptyCatalog(catalog)) {
-      assertCatalog(catalog, available[0].catalog, `latest Rails schema ${LAST_RAILS_VERSION}`);
-      await checkRailsVersion(client);
-      await runPrisma(databaseUrl, ['migrate', 'resolve', '--applied', BASELINE], options.commandTimeoutMs ?? 120_000, assertLock, abort.signal);
-      prefix = await appliedPrefix(client, available);
-      if (prefix.length !== 1) throw new Error('Prisma baseline was not recorded as expected');
+      throw new Error('Unmanaged database. Automatic adoption is not supported; use a fresh database or the existing Prisma upgrade path.');
     }
+    await assertScimUsernameUniqueness(client, prefix, available);
     await runPrisma(databaseUrl, ['migrate', 'deploy'], options.commandTimeoutMs ?? 120_000, assertLock, abort.signal);
     prefix = await appliedPrefix(client, available);
     if (prefix.length !== available.length) throw new Error('Database still has pending migrations after deployment');
@@ -190,11 +193,8 @@ export async function assertDatabaseReady(databaseUrl: string): Promise<void> {
     const prefix = await appliedPrefix(client, available);
     const catalog = await readCatalog(client);
     if (!prefix.length) {
-      if (!isEmptyCatalog(catalog)) {
-        assertCatalog(catalog, available[0].catalog, 'latest Rails schema');
-        await checkRailsVersion(client);
-      }
-      throw new DatabaseNotReadyError('The API has not adopted the database yet');
+      if (!isEmptyCatalog(catalog)) throw new Error('Unmanaged database. Automatic adoption is not supported.');
+      throw new DatabaseNotReadyError('The API has not initialized the database yet');
     }
     assertCatalog(catalog, prefix.at(-1)!.catalog, prefix.at(-1)!.name);
     if (prefix.length !== available.length) throw new DatabaseNotReadyError('The API has pending database migrations');

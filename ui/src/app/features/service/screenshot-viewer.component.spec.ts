@@ -12,7 +12,7 @@ describe('ScreenshotViewerComponent', () => {
 
   const service = (version = 'one') => Object.assign(new MonitoredService(), {
     id: 'service-1', name: 'Example', host: 'example.test', http: true, checked_at: new Date().toISOString(),
-    screenshot: { preview_url: `/images/${version}.webp`, original_url: `/images/${version}.png` },
+    screenshot: { captured_at: null, last_attempt_at: null, last_error: null, stale: false, preview_url: `/images/${version}.webp`, original_url: `/images/${version}.png` },
   });
 
   beforeEach(() => {

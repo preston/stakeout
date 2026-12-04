@@ -12,6 +12,21 @@ export interface DashboardMonitoringSettings {
   availability_retention_days: number | null;
 }
 
+export interface AlertDestinationSummary {
+  id: string;
+  name: string;
+  kind: import('./administration.js').AlertKind;
+  enabled: boolean;
+}
+
+export interface DashboardAlertSettings {
+  public: boolean;
+  alert_confirmations: number;
+  alert_on_degraded: boolean;
+  alert_on_recovery: boolean;
+  alert_destinations?: AlertDestinationSummary[];
+}
+
 export const DEFAULT_MONITORING_SETTINGS: Readonly<DashboardMonitoringSettings> = {
   monitoring_enabled: true, check_interval_seconds: 60,
   screenshots_enabled: true, screenshot_interval_seconds: 60,
@@ -105,7 +120,9 @@ export interface HistoryConfiguration {
   http: boolean;
   https: boolean;
   http_path: string;
-  http_xquery: string | null;
+  body_assert_kind: 'text' | 'jsonpath' | 'xquery' | null;
+  body_assert_expression: string | null;
+  body_assert_expected: string | null;
 }
 
 export interface HistoryInterval {

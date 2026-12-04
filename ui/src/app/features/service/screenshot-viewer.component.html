@@ -50,8 +50,11 @@
           }
         </span>
         <span class="text-body-secondary">
-          @if (s.checked_at) { Checked {{ s.checked_at | timeAgo:clock.now() }} }
-          @else { Pending service check }
+          @if (s.screenshot?.captured_at; as capturedAt) { Captured {{ capturedAt | timeAgo:clock.now() }} }
+          @else { Capture time unknown }
+          @if (s.screenshot?.stale) { <span class="d-block text-warning">Retained last-good image</span> }
+          @if (s.screenshot?.last_attempt_at; as lastAttempt) { <span class="d-block">Last capture attempt {{ lastAttempt | timeAgo:clock.now() }}</span> }
+          @if (s.screenshot?.last_error) { <span class="d-block text-warning">{{ s.screenshot?.last_error }}</span> }
         </span>
       </footer>
       @if (fullscreenError()) {

@@ -22,25 +22,32 @@
     "check:5-minutes": "node --env-file-if-exists=.env src/cli.ts check 5",
     "verify:chrome": "node --env-file-if-exists=.env src/cli.ts verify chrome",
     "verify:queue": "node --env-file-if-exists=.env src/cli.ts verify queue",
-    "db:catalogs": "node scripts/refresh-catalogs.ts"
+    "db:catalogs": "node scripts/refresh-catalogs.ts",
+    "verify:worker": "node --env-file-if-exists=.env src/cli.ts verify worker"
   },
   "dependencies": {
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
     "@stakeout/core": "file:../core",
+    "@xmldom/xmldom": "^0.9.8",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
     "express": "^5.3.0",
     "express-rate-limit": "^8.7.5",
+    "jsonpath-plus": "^10.3.0",
+    "nodemailer": "^10.6.3",
+    "openid-client": "^6.9.1",
     "pg": "^8.23.1",
     "prisma": "7.10.1",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "xpath": "^0.0.34"
   },
   "devDependencies": {
     "@types/cookie-parser": "^1.4.10",
     "@types/cors": "^2.8.19",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.11",
+    "@types/nodemailer": "^7.0.4",
     "@types/pg": "^8",
     "typescript": "<7"
   }

@@ -7,15 +7,16 @@ import {
   DestroyRef,
   computed,
 } from '@angular/core';
-import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { rxResource, takeUntilDestroyed, toSignal } from '@angular/core/rxjs-interop';
 import { form, FormField } from '@angular/forms/signals';
-import { catchError, of, tap } from 'rxjs';
+import { catchError, filter, map, of, tap } from 'rxjs';
 import { v4 as uuidv4 } from 'uuid';
-import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { NgToastService } from 'ng-angular-popup';
 import { DashboardService } from '../../core/services/dashboard.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { ToastErrorService } from '../../core/services/toast-error.service';
+import { AuthService } from '../../core/services/auth.service';
 import { Dashboard } from '../../core/models/dashboard.model';
 
 @Component({
@@ -26,6 +27,7 @@ import { Dashboard } from '../../core/models/dashboard.model';
   imports: [RouterLink, RouterLinkActive, RouterOutlet, FormField],
 })
 export class HomeComponent {
+  private readonly auth = inject(AuthService);
   private readonly dashboardService = inject(DashboardService);
   private readonly router = inject(Router);
   private readonly toastService = inject(NgToastService);
@@ -46,12 +48,15 @@ export class HomeComponent {
   readonly dashboardsLoadError = signal(false);
 
   readonly editable = () => this.settingsService.editable();
+  private readonly currentUrl = toSignal(this.router.events.pipe(filter(event => event instanceof NavigationEnd), map(event => event.urlAfterRedirects)), { initialValue: this.router.url });
+  readonly kiosk = computed(() => new URL(this.currentUrl(), 'http://stakeout.local').searchParams.get('kiosk') === 'true');
 
   readonly dashboardsResource = rxResource({
-    params: () => ({ sort: this.sort(), order: this.order() }),
+    params: () => ({ sort: this.sort(), order: this.order(), account: this.auth.accountVersion() }),
     stream: ({ params }) =>
       this.dashboardService.index(false, params.sort, params.order).pipe(
         tap(() => this.dashboardsLoadError.set(false)),
+        map(rows => ({account: params.account, rows})),
         catchError((e) => {
           this.dashboardsLoadError.set(true);
           if (!this.toastErrorService.checkAccessDenied(e)) {
@@ -60,16 +65,17 @@ export class HomeComponent {
               'Could not load dashboards.'
             );
           }
-          return of([] as Dashboard[]);
+          return of({account: params.account, rows: [] as Dashboard[]});
         })
       ),
-    defaultValue: [] as Dashboard[],
+    defaultValue: undefined,
   });
 
-  readonly dashboards = () => this.dashboardsResource.value() ?? [];
+  readonly dashboards = () => { const result = this.dashboardsResource.value(); return result?.account === this.auth.accountVersion() ? result.rows : []; };
   readonly dashboardsLoading = () => this.dashboardsResource.isLoading();
 
   constructor() {
+    effect(() => { this.auth.accountVersion(); untracked(() => { this.editingId.set(null); this.editDraft.set(new Dashboard()); this.dashboard.set(null); }); });
     const onViewportChange = (event: MediaQueryListEvent) => this.sidebarActive.set(event.matches);
     this.wideViewport?.addEventListener('change', onViewportChange);
     this.destroyRef.onDestroy(() => this.wideViewport?.removeEventListener('change', onViewportChange));

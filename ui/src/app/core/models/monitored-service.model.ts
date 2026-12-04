@@ -11,11 +11,14 @@ export class MonitoredService implements Omit<ServiceAttributes, 'created_at' | 
   http_path = '';
   http_path_last = true;
   https_path_last = true;
-  http_xquery = '';
-  http_xquery_last = true;
+  body_assert_kind: 'text' | 'jsonpath' | 'xquery' | null = null;
+  body_assert_expression: string | null = null;
+  body_assert_expected: string | null = null;
+  body_assert_last: boolean | null = null;
   http_preview = false;
-  http_screenshot = '';
   screenshot: ServiceDto['screenshot'] = null;
+  screenshot_status: ServiceDto['screenshot_status'];
+  failure_screenshot: ServiceDto['failure_screenshot'] = null;
 
   checked_at: string | null = null;
 

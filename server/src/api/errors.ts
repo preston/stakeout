@@ -22,27 +22,14 @@ export function requireUuid(value: string): string {
   return value;
 }
 
-export function attributes(body: unknown, key: string): Record<string, unknown> {
-  if (typeof body !== 'object' || body === null || !(key in body)) {
-    throw new ApiError(400, { message: `param is missing or the value is empty: ${key}` });
-  }
-  const value: unknown = (body as Record<string, unknown>)[key];
-  if (typeof value !== 'object' || value === null || Array.isArray(value) || Object.keys(value).length === 0) {
-    throw new ApiError(400, { message: `param is missing or the value is empty: ${key}` });
-  }
+export function requestRecord(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new ApiError(400, { message: 'A JSON object is required.' });
   return value as Record<string, unknown>;
 }
 
 export function nullableString(value: unknown): string | null | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  return ['string', 'number', 'boolean'].includes(typeof value) ? String(value) : undefined;
-}
-
-export function railsBoolean(value: unknown): boolean | null | undefined {
-  if (value === undefined || typeof value === 'object' && value !== null) return undefined;
-  if (value === null || value === '') return null;
-  return ![false, 0, '0', 'f', 'F', 'false', 'FALSE', 'off', 'OFF'].includes(value as string | number | boolean);
+  if (value === undefined || value === null || typeof value === 'string') return value;
+  throw new ApiError(422, { message: 'Use text or null.' });
 }
 
 export function validatePresence(values: Record<string, unknown>): void {

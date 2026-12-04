@@ -1,5 +1,6 @@
 import { Component, DestroyRef, computed, effect, inject, input, output, signal, untracked, viewChild, ElementRef } from '@angular/core';
 import { DatePipe, DecimalPipe, DOCUMENT } from '@angular/common';
+import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -10,6 +11,8 @@ import { DashboardService } from '../../core/services/dashboard.service';
 import { ClockService } from '../../core/services/clock.service';
 import { SettingsService } from '../../core/services/settings.service';
 import { Dashboard } from '../../core/models/dashboard.model';
+import { AuthService, API_URL } from '../../core/services/auth.service';
+import type { AlertDestinationSummary, ServiceListResponse } from '@stakeout/core';
 import { MonitoredService } from '../../core/models/monitored-service.model';
 import { HistoryTimelineComponent } from './history-timeline.component';
 
@@ -46,6 +49,22 @@ export class HistoryPanelComponent {
   private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
   private readonly document = inject(DOCUMENT);
+  private readonly http = inject(HttpClient);
+  private readonly auth = inject(AuthService);
+  readonly serviceSearch = signal('');
+  readonly serviceSearchResults = rxResource({
+    params: () => {
+      const text = this.serviceSearch().trim();
+      const selected = this.serviceFilter();
+      const missing = selected && !this.services().some(service => service.id === selected);
+      return text || missing ? {id: this.dashboard().id, text, selected: missing ? selected : '', account: this.auth.accountVersion()} : undefined;
+    },
+    stream: ({params}) => this.http.get<ServiceListResponse>(`${API_URL}/dashboards/${params.id}/services`, {
+      params: params.text ? {text: params.text, limit: 20} : {ids: params.selected, limit: 100},
+    }).pipe(catchError(() => of({services: []}))),
+  });
+  readonly serviceChoices = computed(() => [...new Map([...this.services(), ...(this.serviceSearchResults.value()?.services ?? [])].map(service => [service.id, service])).values()]);
+  private destinationsLoaded = false;
   private readonly detailPane = viewChild<ElementRef<HTMLElement>>('detailPane');
   private previouslyFocused: HTMLElement | null = null;
   private focusedDetailId: string | null = null;
@@ -74,6 +93,7 @@ export class HistoryPanelComponent {
   readonly saving = signal(false);
   readonly settingsMessage = signal('');
   readonly draft = signal(new Dashboard());
+  readonly destinations = signal<AlertDestinationSummary[]>([]);
   readonly duration = durationLabel;
   readonly newDate = (value: string) => new Date(value);
   readonly rangeError = computed(() => {
@@ -92,21 +112,21 @@ export class HistoryPanelComponent {
       page: this.page(), limit: 100, sort: this.sort(), order: this.order() };
   });
   readonly history = rxResource({
-    params: () => this.rangeError() ? undefined : { id: this.dashboard().id, query: this.query(), refresh: this.refreshToken() },
+    params: () => this.rangeError() ? undefined : { id: this.dashboard().id, query: this.query(), refresh: this.refreshToken(), account: this.auth.accountVersion() },
     stream: ({ params }) => {
       this.historyError.set(false);
       return this.historyService.history(params.id, params.query).pipe(catchError(() => { this.historyError.set(true); return of(undefined); }));
     }, defaultValue: undefined as DashboardHistoryResponse | undefined,
   });
   readonly events = rxResource({
-    params: () => this.view() === 'events' && !this.rangeError() ? { id: this.dashboard().id, query: this.query(), refresh: this.refreshToken() } : undefined,
+    params: () => this.view() === 'events' && !this.rangeError() ? { id: this.dashboard().id, query: this.query(), refresh: this.refreshToken(), account: this.auth.accountVersion() } : undefined,
     stream: ({ params }) => {
       this.eventsError.set(false);
       return this.historyService.events(params.id, params.query).pipe(catchError(() => { this.eventsError.set(true); return of(undefined); }));
     }, defaultValue: undefined as DashboardEventsResponse | undefined,
   });
   readonly detail = rxResource({
-    params: () => this.detailId() && !this.rangeError() ? { id: this.dashboard().id, serviceId: this.detailId()!, query: { ...this.query(), ...(this.selectedPeriod() ? { from: this.selectedPeriod()!.from, to: this.selectedPeriod()!.to } : {}), page: this.detailPage(), outage_page: this.detailOutagePage(), event_id: this.eventId() ?? undefined, state: undefined }, refresh: this.refreshToken() } : undefined,
+    params: () => this.detailId() && !this.rangeError() ? { id: this.dashboard().id, serviceId: this.detailId()!, query: { ...this.query(), ...(this.selectedPeriod() ? { from: this.selectedPeriod()!.from, to: this.selectedPeriod()!.to } : {}), page: this.detailPage(), outage_page: this.detailOutagePage(), event_id: this.eventId() ?? undefined, state: undefined }, refresh: this.refreshToken(), account: this.auth.accountVersion() } : undefined,
     stream: ({ params }) => {
       this.detailError.set(false);
       return this.historyService.service(params.id, params.serviceId, params.query).pipe(catchError(() => { this.detailError.set(true); return of(undefined); }));
@@ -174,7 +194,13 @@ export class HistoryPanelComponent {
       this.stateFilter.set(this.states.includes(params.get('state') as AvailabilityState) ? params.get('state')! : '');
       this.detailId.set(params.get('detail'));
       this.eventId.set(params.get('event'));
-      this.page.set(Math.max(1, Number(params.get('page')) || 1));
+      const page = (key: string) => { const value = Number(params.get(key)); return Number.isSafeInteger(value) && value >= 1 && value <= 1_000_000 ? value : 1; };
+      this.page.set(page('page')); this.detailPage.set(page('detail_page')); this.detailOutagePage.set(page('outage_page'));
+      const from = params.get('period_from'), to = params.get('period_to');
+      const valid = !!from && !!to && Number.isFinite(Date.parse(from)) && Number.isFinite(Date.parse(to)) && Date.parse(from) < Date.parse(to) && Date.parse(to) <= Date.now();
+      const current = this.selectedPeriod();
+      if (valid) this.selectedPeriod.set({from, to, states: current?.from === from && current.to === to ? current.states : [], state: current?.state ?? 'unknown'});
+      else this.selectedPeriod.set(null);
       this.sort.set(['name', 'state', 'uptime', 'downtime', 'outage_count', 'latest_check_at', 'response_ms'].includes(params.get('sort') ?? '') ? params.get('sort') as NonNullable<HistoryQuery['sort']> : 'name'); this.order.set(params.get('order') === 'desc' ? 'desc' : 'asc');
     });
     effect(() => {
@@ -187,6 +213,13 @@ export class HistoryPanelComponent {
     effect(() => this.rowsChanged.emit(this.history.value()?.services ?? []));
     effect(() => this.serviceIdsChanged.emit(this.history.value()?.services.map(service => service.service_id) ?? this.filteredServices().slice(0, 100).map(service => service.id)));
     effect(() => { const dashboard = this.dashboard(); untracked(() => this.draft.set({ ...new Dashboard(), ...dashboard })); });
+    effect(() => {
+      if (!this.editable() || this.destinationsLoaded) return;
+      this.destinationsLoaded = true;
+      untracked(() => this.http.get<AlertDestinationSummary[]>(`${API_URL}/alert-destinations`).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+        next: rows => this.destinations.set(rows), error: () => { this.destinationsLoaded = false; this.destinations.set([]); },
+      }));
+    });
     effect(() => { this.refreshToken(); untracked(() => { if (this.range() !== 'custom') this.rangeEnd.set(Date.now()); }); });
   }
 
@@ -224,12 +257,16 @@ export class HistoryPanelComponent {
     this.eventId.set(null); this.detailPage.set(1); this.detailOutagePage.set(1); this.selectedPeriod.set(period); this.syncUrl();
   }
   closeDetail(): void { this.focusedDetailId = null; this.previouslyFocused?.focus(); this.detailId.set(null); this.eventId.set(null); this.selectedPeriod.set(null); this.syncUrl(); }
+  setDetailPage(page: number, outages = false): void { (outages ? this.detailOutagePage : this.detailPage).set(page); this.syncUrl(); }
+  clearPeriod(): void { this.selectedPeriod.set(null); this.syncUrl(); }
   private syncUrl(): void {
     const query = this.query();
     void this.router.navigate([], { relativeTo: this.route, queryParamsHandling: 'merge', replaceUrl: true,
       queryParams: { view: this.view() === 'overview' ? null : this.view(), range: this.range() === '24h' ? null : this.range(),
         from: this.range() === 'custom' && !this.rangeError() ? query.from : null, to: this.range() === 'custom' && !this.rangeError() ? query.to : null,
         service_id: this.serviceFilter() || null, state: this.stateFilter() || null, page: this.page() === 1 ? null : this.page(),
+        period_from: this.selectedPeriod()?.from ?? null, period_to: this.selectedPeriod()?.to ?? null,
+        detail_page: this.detailPage() === 1 ? null : this.detailPage(), outage_page: this.detailOutagePage() === 1 ? null : this.detailOutagePage(),
         detail: this.detailId(), event: this.eventId(), sort: this.sort() === 'name' ? null : this.sort(), order: this.order() === 'asc' ? null : this.order() } });
   }
   intervalMatchesSelection(from: string, to: string): boolean {
@@ -238,6 +275,12 @@ export class HistoryPanelComponent {
     return selected !== null && Date.parse(from) < Date.parse(selected.to) && Date.parse(to) > Date.parse(selected.from);
   }
   retry(): void { this.history.reload(); this.events.reload(); this.detail.reload(); }
+  toggleDestination(id: string, checked: boolean): void {
+    this.draft.update(draft => ({ ...draft, alert_destination_ids: checked
+      ? [...new Set([...draft.alert_destination_ids, id])]
+      : draft.alert_destination_ids.filter(item => item !== id) }));
+    this.settingsMessage.set('');
+  }
   updateDraft(field: keyof Dashboard, value: string | boolean): void {
     const parsed = typeof value === 'boolean' ? value : value === '' ? null : Number(value);
     this.draft.update(draft => ({ ...draft, [field]: parsed }));
@@ -253,8 +296,11 @@ export class HistoryPanelComponent {
         this.settingsMessage.set('Intervals and retention days must be positive whole numbers. Leave retention blank to keep indefinitely.'); return;
       }
     }
+    if (!Number.isInteger(draft.alert_confirmations) || draft.alert_confirmations < 1 || draft.alert_confirmations > 10) {
+      this.settingsMessage.set('Confirmations must be a whole number from 1 to 10.'); return;
+    }
     this.saving.set(true);
-    this.dashboardService.update(draft).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
+    this.dashboardService.update(draft, true).pipe(takeUntilDestroyed(this.destroyRef)).subscribe({
       next: saved => { this.saving.set(false); this.draft.set(saved); this.settingsMessage.set('Dashboard monitoring settings saved.'); this.configurationSaved.emit(); },
       error: () => { this.saving.set(false); this.settingsMessage.set('Could not save dashboard monitoring settings. Please try again.'); },
     });

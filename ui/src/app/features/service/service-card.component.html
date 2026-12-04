@@ -56,8 +56,16 @@
           @if (history(); as h) { <span>{{ h.statistics.uptime_percent === null ? 'No observations' : (h.statistics.uptime_percent | number:'1.2-2') + '% uptime' }}</span> }
           <span class="bi bi-clock-history" aria-hidden="true"></span><span class="visually-hidden">View availability history for {{ s.name }}</span>
         </button>
-        @if (history(); as h) { <app-history-timeline [buckets]="h.timeline" [compact]="true" [label]="s.name + ' recent availability'" (periodSelected)="historyOpened.emit(s.id)" /> }
+        @if (history(); as h) { <app-history-timeline [buckets]="h.timeline" [compact]="true" [label]="s.name + ' recent availability'" (periodSelected)="historyOpened.emit({serviceId: s.id, period: $event})" /> }
       </div>
+      @if (s.screenshot; as image) {
+        <p class="small text-body-secondary mb-1">@if (image.captured_at) { Preview captured {{ image.captured_at | timeAgo:clock.now() }} } @else { Preview capture time unknown }
+          @if (image.stale) { <span class="badge text-bg-warning">Last good preview</span> }
+          @if (image.last_error) { <span class="d-block">Capture failed: {{ image.last_error }}</span> }
+        </p>
+      }
+      @if (!s.screenshot && s.screenshot_status?.last_error) { <p class="small text-warning">Preview unavailable: {{ s.screenshot_status?.last_error }}@if (s.screenshot_status?.last_attempt_at; as attempted) { <span class="d-block">Last attempt {{ attempted | timeAgo:clock.now() }}</span> }</p> }
+      @if (s.failure_screenshot && settingsService.screenshots()) { <button type="button" class="btn btn-sm btn-outline-warning my-1" [attr.aria-label]="'View failure screenshot for ' + s.name" (click)="failureScreenshotOpened.emit(s.id)">View incident screenshot</button> }
       <div class="badges">
         @if (s.http && s.http_path_last) {
           <a [href]="targetUrl(s, false)" target="_blank">
@@ -166,6 +174,19 @@
               </div>
               <hr />
               @if (editDraft().http || editDraft().https) {
+                <label class="form-label mt-2" for="service_assert_kind">Body assertion</label>
+                <select class="form-select form-select-sm mb-2" id="service_assert_kind" [formField]="editForm.body_assert_kind">
+                  <option value="">None</option>
+                  <option value="text">Text</option>
+                  <option value="jsonpath">JSONPath</option>
+                  <option value="xquery">XPath</option>
+                </select>
+                @if (editDraft().body_assert_kind) {
+                  <input class="form-control form-control-sm mb-2" id="service_assert_expression" [formField]="editForm.body_assert_expression" placeholder="Expression" />
+                  @if (editDraft().body_assert_kind === 'jsonpath') {
+                    <input class="form-control form-control-sm mb-2" id="service_assert_expected" [formField]="editForm.body_assert_expected" placeholder="Expected value" />
+                  }
+                }
                 <div class="form-check">
                   <input
                     class="form-check-input"

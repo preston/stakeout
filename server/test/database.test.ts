@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -10,12 +10,14 @@ import { Client } from 'pg';
 import { withPostgres } from './postgres.ts';
 import { bootstrapDatabase, assertDatabaseReady, DatabaseNotReadyError } from '../src/bootstrap.ts';
 import { readCatalog, catalogDifference } from '../src/db/catalog.ts';
-import { BASELINE, BOOTSTRAP_LOCK, LAST_RAILS_VERSION, SERVER_ROOT } from '../src/db/migrate.ts';
+import { BASELINE, BOOTSTRAP_LOCK, SERVER_ROOT } from '../src/db/migrate.ts';
 import { createPrisma } from '../src/db/prisma.ts';
 import { readConfig } from '../src/config.ts';
+import { evaluateAlert } from '../src/alerts/evaluate.ts';
 
 const run = promisify(execFile);
-const names = [BASELINE, '20261019000100_retire_rails', '20261019000200_service_check_jobs', '20261019000300_screenshot_previews', '20261019000400_users_and_prisma_names', '20261019000500_availability_history', '20261019000600_requested_availability_checks'];
+const LAST_RAILS_VERSION = '20260204200000'; // Historical migration fixture only.
+const names = [BASELINE, '20261019000100_retire_rails', '20261019000200_service_check_jobs', '20261019000300_screenshot_previews', '20261019000400_users_and_prisma_names', '20261019000500_availability_history', '20261019000600_requested_availability_checks', '20261203140000_alerts_public_assertions', '20261203180000_sso_rbac_scim', '20261203200000_server_jobs', '20261204000000_audit_remediation'];
 const migrationSql = (name: string) => readFile(join(SERVER_ROOT, 'prisma/migrations', name, 'migration.sql'), 'utf8');
 async function clientFor<T>(url: string, fn: (client: Client) => Promise<T>): Promise<T> {
   const client = new Client({ connectionString: url, options: '-c timezone=UTC' });
@@ -35,6 +37,20 @@ async function resolve(url: string, name: string): Promise<void> {
     cwd: SERVER_ROOT, env: { ...process.env, STAKEOUT_SERVER_DATABASE_URL: url },
   });
 }
+
+/** Recreate the exact managed development prefix without changing shipped SQL. */
+async function currentDevelopmentDatabase(url: string): Promise<void> {
+  await clientFor(url, async client => { await client.query(await migrationSql(BASELINE)); });
+  await resolve(url, BASELINE);
+  await clientFor(url, async client => {
+    for (const name of names.slice(1, -1)) {
+      const sql = await migrationSql(name);
+      await client.query(sql);
+      await client.query(`INSERT INTO _prisma_migrations(id,checksum,migration_name,started_at,finished_at,applied_steps_count)
+        VALUES($1,$2,$3,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,1)`, [randomUUID(), createHash('sha256').update(sql).digest('hex'), name]);
+    }
+  });
+}
 async function domainSnapshot(client: Client, renamed = false): Promise<unknown> {
   const dashboards = renamed ? '"Dashboard"' : 'dashboards';
   const services = renamed ? '"Service"' : 'services';
@@ -44,11 +60,15 @@ async function domainSnapshot(client: Client, renamed = false): Promise<unknown>
   // Compare logical values across the physical column renames, including microseconds and bytes.
   const added = new Set(['monitoring_enabled','check_interval_seconds','screenshots_enabled','screenshot_interval_seconds',
     'screenshot_demand_until','monitoring_revision','hourly_retention_days','daily_retention_days','availability_retention_days',
-    'history_started_at','config_revision','screenshot_checked_at','availability_pruned_before','availability_check_requested_at']);
+    'history_started_at','config_revision','screenshot_checked_at','availability_pruned_before','availability_check_requested_at',
+    'public','alert_confirmations','alert_on_degraded','alert_on_recovery','body_assert_kind','body_assert_expression',
+    'body_assert_expected','body_assert_last','alert_failure_streak','alert_active','failure_screenshot','failure_screenshot_hash',
+    'failure_screenshot_preview','failure_screenshot_at','alert_incident_id','failure_screenshot_incident_id','failure_screenshot_requested_incident_id','screenshot_captured_at','screenshot_last_error']);
+  const removed = new Set(['http_xquery','http_xquery_last']);
   const normalize = (value: unknown): unknown => Array.isArray(value) ? value.map(normalize)
     : value && typeof value === 'object' ? Object.fromEntries(Object.entries(value)
       .map(([key, entry]) => [key.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`), normalize(entry)])
-      .filter(([key]) => !added.has(String(key)))) : value;
+      .filter(([key]) => !added.has(String(key)) && !removed.has(String(key)))) : value;
   return normalize(snapshot);
 }
 async function seedPreservationCases(client: Client): Promise<void> {
@@ -64,7 +84,7 @@ async function seedPreservationCases(client: Client): Promise<void> {
     CURRENT_TIMESTAMP AT TIME ZONE 'UTC','2026-01-02 03:04:05.123456','2026-01-02 03:04:05.654321');`);
 }
 
-test('fresh, legacy and repeated concurrent startup converge without changing legacy rows', async () => {
+test('fresh and explicitly managed historical schemas converge without changing rows', async () => {
   await withPostgres(async freshUrl => withPostgres(async legacyUrl => {
     let before: unknown;
     await clientFor(legacyUrl, async client => {
@@ -74,6 +94,7 @@ test('fresh, legacy and repeated concurrent startup converge without changing le
       const expected = JSON.parse(await readFile(join(SERVER_ROOT, 'prisma/catalogs', `${BASELINE}.json`), 'utf8'));
       assert.equal(catalogDifference(await readCatalog(client), expected), undefined);
     });
+    await resolve(legacyUrl, BASELINE);
     await Promise.all([bootstrapDatabase(freshUrl), bootstrapDatabase(freshUrl), bootstrapDatabase(legacyUrl)]);
     await clientFor(legacyUrl, async client => {
       assert.equal((await client.query("SELECT count(*)::int AS count FROM \"ServiceCheckJob\" WHERE status='pending'")).rows[0].count, 2);
@@ -156,7 +177,7 @@ test('renaming preserves existing screenshot variants and in-flight queue leases
 });
 
 test('startup resumes after baseline resolution or a completed intermediate migration', async () => {
-  for (const prefixLength of [1, 2, 3, 4, 5, 6]) await withPostgres(async url => {
+  for (const prefixLength of [1, 2, 3, 4, 5, 6, 7]) await withPostgres(async url => {
     await clientFor(url, legacy);
     await resolve(url, BASELINE);
     for (const name of names.slice(1, prefixLength)) {
@@ -204,10 +225,90 @@ test('unknown and drifted legacy schemas are rejected before any Prisma history 
     await legacy(client);
     await client.query(sql);
     const before = await readCatalog(client);
-    await assert.rejects(bootstrapDatabase(url), /Startup refused|does not match/);
+    await assert.rejects(bootstrapDatabase(url), /Unmanaged database|Startup refused|does not match/);
     assert.deepEqual(await readCatalog(client), before);
     assert.equal((await client.query("SELECT to_regclass('public._prisma_migrations') AS name")).rows[0].name, null);
   }));
+});
+
+test('current Prisma development schema upgrades forward preserving users, history, images and active job leases', { timeout: 180_000 }, async () => {
+  await withPostgres(async url => {
+    await currentDevelopmentDatabase(url);
+    let before: unknown;
+    await clientFor(url, async client => {
+      await client.query(`INSERT INTO "Dashboard"(id,name,"createdAt","updatedAt") VALUES
+        ('10000000-0000-4000-8000-000000000001','Development data',now(),now());
+        INSERT INTO "Service"(id,"dashboardId",name,host,http,"createdAt","updatedAt","httpScreenshot","httpScreenshotHash","failureScreenshot","failureScreenshotAt","failureScreenshotHash","alertActive","alertFailureStreak")
+        VALUES('20000000-0000-4000-8000-000000000001','10000000-0000-4000-8000-000000000001','Retained','localhost',true,now(),now(),decode('0102ff','hex'),repeat('a',64),decode('abcd','hex'),now(),repeat('d',64),true,3);
+        INSERT INTO "User"(id,username,"displayName","updatedAt","scimManaged","scimUsername","scimExternalId","ssoIssuer","ssoSubject")
+        VALUES('30000000-0000-4000-8000-000000000001','retained','Retained User',now(),true,'Retained','immutable-retained','https://issuer.example.test','subject-retained');
+        INSERT INTO "Session"("userId","tokenHash","csrfToken","expiresAt")
+        VALUES('30000000-0000-4000-8000-000000000001',repeat('b',64),repeat('c',64),now()+interval '1 day');
+        INSERT INTO "ServerJob"("jobType",status,"lockedBy","leaseExpiresAt",attempt,"maxAttempts","payloadJson")
+        VALUES('history.prune','running','retained-lease',now()+interval '1 hour',2,3,'{}');
+        INSERT INTO "ServiceConfiguration"(id,"serviceId",revision,host,port,http,https,"httpPath")
+        VALUES('40000000-0000-4000-8000-000000000001','20000000-0000-4000-8000-000000000001',1,'localhost',0,true,false,'');
+        INSERT INTO "AvailabilityInterval"("serviceId","configurationId","startedAt","endedAt","lastObservedAt",state,"httpState","httpStatus")
+        VALUES('20000000-0000-4000-8000-000000000001','40000000-0000-4000-8000-000000000001',now()-interval '2 hours',now()-interval '1 hour',now()-interval '1 hour','up','up',200);
+        INSERT INTO "PerformanceAggregate"("serviceId",resolution,"bucketStart","httpCount","httpResponseCount","httpDurationSum")
+        VALUES('20000000-0000-4000-8000-000000000001','hour',date_trunc('hour',now())-interval '1 hour',60,60,120);`);
+      before = (await client.query(`SELECT
+        (SELECT jsonb_agg(to_jsonb(u)) FROM "User" u) AS users,
+        (SELECT jsonb_agg(to_jsonb(s)) FROM "Session" s) AS sessions,
+        (SELECT jsonb_agg(to_jsonb(s)) FROM "Service" s) AS services,
+        (SELECT jsonb_agg(to_jsonb(j)) FROM "ServerJob" j) AS jobs,
+        (SELECT jsonb_agg(to_jsonb(c)) FROM "ServiceConfiguration" c) AS configurations,
+        (SELECT jsonb_agg(to_jsonb(i)) FROM "AvailabilityInterval" i) AS intervals,
+        (SELECT jsonb_agg(to_jsonb(a)) FROM "PerformanceAggregate" a) AS aggregates`)).rows[0];
+    });
+    await assert.rejects(assertDatabaseReady(url), DatabaseNotReadyError);
+    await bootstrapDatabase(url); await assertDatabaseReady(url);
+    await clientFor(url, async client => {
+      const after = (await client.query(`SELECT
+        (SELECT jsonb_agg(to_jsonb(u)) FROM "User" u) AS users,
+        (SELECT jsonb_agg(to_jsonb(s)) FROM "Session" s) AS sessions,
+        (SELECT jsonb_agg(to_jsonb(s) - 'alertIncidentId' - 'failureScreenshotIncidentId' - 'failureScreenshotRequestedIncidentId' - 'screenshotCapturedAt' - 'screenshotLastError') FROM "Service" s) AS services,
+        (SELECT jsonb_agg(to_jsonb(j) - 'retryUntil') FROM "ServerJob" j) AS jobs,
+        (SELECT jsonb_agg(to_jsonb(c)) FROM "ServiceConfiguration" c) AS configurations,
+        (SELECT jsonb_agg(to_jsonb(i)) FROM "AvailabilityInterval" i) AS intervals,
+        (SELECT jsonb_agg(to_jsonb(a)) FROM "PerformanceAggregate" a) AS aggregates`)).rows[0];
+      assert.deepEqual(after, before);
+      assert.equal((await client.query('SELECT "screenshotCapturedAt" FROM "Service"')).rows[0].screenshotCapturedAt, null,
+        'historical image capture times remain unknown');
+      assert.equal((await client.query('SELECT count(*)::int n FROM _prisma_migrations WHERE rolled_back_at IS NULL')).rows[0].n, names.length);
+      const active = (await client.query('SELECT "alertActive","alertIncidentId","failureScreenshotRequestedIncidentId","failureScreenshotIncidentId","failureScreenshot" FROM "Service"')).rows[0];
+      assert.equal(active.alertActive, true, 'migration preserves the active incident');
+      assert.match(active.alertIncidentId, /^[0-9a-f-]{36}$/);
+      assert.equal(active.failureScreenshotRequestedIncidentId, active.alertIncidentId, 'a fresh incident capture remains pending');
+      assert.equal(active.failureScreenshotIncidentId, null, 'the old failure image has unknown incident provenance');
+      assert.equal(active.failureScreenshot.toString('hex'), 'abcd', 'the existing image remains available without being assigned to the new incident');
+      const recovery = await evaluateAlert(client, { serviceId: '20000000-0000-4000-8000-000000000001', state: 'up', confirmations: 2, alertOnDegraded: true, alertOnRecovery: true });
+      assert.equal(recovery?.event, 'service.recovered'); assert.equal(recovery?.incidentId, active.alertIncidentId);
+      assert.equal(recovery?.failureScreenshotHash, null, 'recovery never attaches an image from an unknown incident');
+    });
+  });
+});
+
+test('SCIM username case conflicts fail migration without merging or modifying either identity', { timeout: 180_000 }, async () => {
+  await withPostgres(async url => {
+    await currentDevelopmentDatabase(url);
+    let before: unknown; let catalog: Awaited<ReturnType<typeof readCatalog>>;
+    await clientFor(url, async client => {
+      await client.query(`INSERT INTO "User"(username,"displayName","updatedAt","scimManaged","scimUsername","scimExternalId") VALUES
+        ('alice1','First identity',now(),true,'Alice','first-immutable'),
+        ('alice2','Second identity',now(),true,'ALICE','second-immutable')`);
+      before = (await client.query('SELECT * FROM "User" ORDER BY username')).rows;
+      catalog = await readCatalog(client);
+    });
+    await assert.rejects(bootstrapDatabase(url), /Duplicate SCIM usernames.*not be merged/s);
+    await clientFor(url, async client => {
+      assert.deepEqual((await client.query('SELECT * FROM "User" ORDER BY username')).rows, before);
+      assert.deepEqual(await readCatalog(client), catalog);
+      assert.equal((await client.query('SELECT count(*)::int n FROM "User"')).rows[0].n, 2);
+      assert.equal((await client.query('SELECT count(*)::int n FROM _prisma_migrations')).rows[0].n, names.length - 1,
+        'validation fails before creating an unfinished Prisma migration record');
+    });
+  });
 });
 
 test('managed checksum changes, failed migrations, newer histories and schema drift refuse startup', async () => {

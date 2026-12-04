@@ -4,6 +4,7 @@ import { ActivatedRoute, Router, convertToParamMap, provideRouter, withComponent
 import { RouterTestingHarness } from '@angular/router/testing';
 import { BehaviorSubject, of, throwError } from 'rxjs';
 import { vi } from 'vitest';
+import { HttpClient } from '@angular/common/http';
 import { HistoryPanelComponent, durationLabel } from './history-panel.component';
 import { HistoryService } from '../../core/services/history.service';
 import { DashboardService } from '../../core/services/dashboard.service';
@@ -27,6 +28,7 @@ describe('HistoryPanelComponent', () => {
   let api: { history: ReturnType<typeof vi.fn>; events: ReturnType<typeof vi.fn>; service: ReturnType<typeof vi.fn>; exportUrl: ReturnType<typeof vi.fn> };
   let navigate: ReturnType<typeof vi.fn>;
   let update: ReturnType<typeof vi.fn>;
+  let httpGet: ReturnType<typeof vi.fn>;
   const editable = signal(false);
   beforeEach(async () => {
     editable.set(false);
@@ -35,10 +37,12 @@ describe('HistoryPanelComponent', () => {
       service: vi.fn(() => of({ ...row, from: history.from, to: history.to, generated_at: history.generated_at, intervals: [], outages: [], selected_event:null, outage_pagination:{page:1,limit:100,total:0,total_pages:0}, performance_resolution: 'hour', performance_buckets: [], pagination: { page: 1, limit: 100, total: 0, total_pages: 0 } })), exportUrl: vi.fn(() => '/history/export.csv') };
     navigate = vi.fn(() => Promise.resolve(true));
     update = vi.fn(() => of(new Dashboard()));
+    httpGet = vi.fn(() => of([]));
     TestBed.configureTestingModule({ imports: [HistoryPanelComponent], providers: [
       { provide: HistoryService, useValue: api }, { provide: DashboardService, useValue: { update } },
       { provide: SettingsService, useValue: { editable } }, { provide: ActivatedRoute, useValue: { queryParamMap: parameters.asObservable() } },
       { provide: Router, useValue: { navigate } },
+      { provide: HttpClient, useValue: { get: httpGet } },
     ] });
     fixture = TestBed.createComponent(HistoryPanelComponent);
     component = fixture.componentInstance;
@@ -71,6 +75,25 @@ describe('HistoryPanelComponent', () => {
     expect(component.view()).toBe('timeline'); expect(component.detailId()).toBe('s1');
     expect(component.query().from).toBe(before.from); expect(component.query().to).toBe(before.to);
     expect(api.service).toHaveBeenCalledWith('d1', 's1', expect.objectContaining({ from: before.from, to: before.to, state: undefined }));
+  });
+
+  it('searches for service choices remotely instead of requiring all dashboard metadata', async () => {
+    httpGet.mockReturnValue(of({services:[{id:'s900',name:'Remote API'}],pagination:{page:1,limit:20,total:1,total_pages:1}}));
+    component.serviceSearch.set('Remote'); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    expect(httpGet).toHaveBeenCalledWith('/dashboards/d1/services',expect.objectContaining({params:{text:'Remote',limit:20}}));
+    expect(component.serviceChoices().some(service => service.id === 's900')).toBe(true);
+    expect(component.services()).toHaveLength(1);
+  });
+
+  it('restores exact selected period and independent detail pages from a URL, rejecting invalid bounds', async () => {
+    const from = '2026-10-19T11:00:00Z', to = '2026-10-19T12:00:00Z';
+    parameters.next(convertToParamMap({detail:'s1',period_from:from,period_to:to,detail_page:'3',outage_page:'2'}));
+    fixture.detectChanges(); await fixture.whenStable();
+    expect(api.service).toHaveBeenLastCalledWith('d1','s1',expect.objectContaining({from,to,page:3,outage_page:2}));
+    component.setDetailPage(4); component.setDetailPage(5,true);
+    expect(navigate).toHaveBeenLastCalledWith([],expect.objectContaining({queryParams:expect.objectContaining({period_from:from,period_to:to,detail_page:4,outage_page:5})}));
+    parameters.next(convertToParamMap({detail:'s1',period_from:to,period_to:from,detail_page:'NaN',outage_page:'-1'}));
+    expect(component.selectedPeriod()).toBeNull(); expect(component.detailPage()).toBe(1); expect(component.detailOutagePage()).toBe(1);
   });
 
   it('loads events only in Events and links selected events to service details', async () => {
@@ -169,7 +192,7 @@ describe('HistoryPanelComponent', () => {
     component.updateDraft('daily_retention_days', '0'); component.saveSettings(new Event('submit'));
     expect(update).not.toHaveBeenCalled(); expect(component.settingsMessage()).toContain('positive whole');
     component.updateDraft('daily_retention_days', ''); component.updateDraft('hourly_retention_days', '30'); component.saveSettings(new Event('submit'));
-    expect(update).toHaveBeenCalledWith(expect.objectContaining({ daily_retention_days: null, hourly_retention_days: 30 }));
+    expect(update).toHaveBeenCalledWith(expect.objectContaining({ daily_retention_days: null, hourly_retention_days: 30 }), true);
   });
 
   it('identifies stale snapshots and offers an explicit history refresh', async () => {

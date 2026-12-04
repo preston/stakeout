@@ -1,17 +1,20 @@
 <div class="app-container" [attr.data-bs-theme]="settingsService.theme_effective()">
+  @if (kiosk()) {
+    <button id="kiosk-exit" type="button" class="btn btn-sm btn-outline-secondary position-fixed top-0 end-0 m-2" style="z-index: 1030" (click)="exitKiosk()">Exit</button>
+  } @else {
   <nav id="nav-primary" class="navbar navbar-expand-lg bg-body-tertiary border-bottom px-3" aria-label="Primary">
     <a class="navbar-brand" routerLink="/">{{ title }}</a>
     <button id="nav-toggle" class="navbar-toggler" type="button" aria-controls="nav-content" [attr.aria-expanded]="navExpanded()" aria-label="Toggle navigation" (click)="navExpanded.set(!navExpanded())"><span class="navbar-toggler-icon"></span></button>
     <div id="nav-content" class="collapse navbar-collapse" [class.show]="navExpanded()">
       <ul class="navbar-nav me-auto">
         <li class="nav-item"><a id="nav-dashboards" class="nav-link" routerLink="/" (click)="navExpanded.set(false)">Dashboards</a></li>
-        @if (auth.isAuthenticated()) {
-          <li class="nav-item"><a id="nav-administration" class="nav-link" routerLink="/admin" routerLinkActive="active" (click)="navExpanded.set(false)">System Administration</a></li>
+        @if (canAdminister()) {
+          <li class="nav-item"><a id="nav-administration" class="nav-link" routerLink="/system" routerLinkActive="active" (click)="navExpanded.set(false)">Administration</a></li>
         }
       </ul>
       <div class="d-flex align-items-center gap-3">
         @if (auth.isAuthenticated()) {
-          @if (dashboardRoute()) {
+          @if (dashboardRoute() && canEditDashboards()) {
             <div class="btn-group" role="group" aria-label="Dashboard mode">
               <input id="nav-view" type="radio" class="btn-check" name="nav-mode" autocomplete="off" [checked]="!settingsService.editable()" (change)="settingsService.setEditable(false)" />
               <label class="btn btn-outline-secondary" for="nav-view">View</label>
@@ -23,7 +26,9 @@
             <button id="nav-account" class="btn btn-outline-secondary dropdown-toggle" [attr.aria-expanded]="accountMenu()" (click)="accountMenu.set(!accountMenu())">{{ auth.session()?.user?.displayName }}</button>
             @if (accountMenu()) {
               <ul class="dropdown-menu dropdown-menu-end show">
-                <li><a id="nav-profile" class="dropdown-item" routerLink="/profile" (click)="accountMenu.set(false); navExpanded.set(false)">Profile</a></li>
+                @if (canManageProfile()) {
+                  <li><a id="nav-profile" class="dropdown-item" routerLink="/profile" (click)="accountMenu.set(false); navExpanded.set(false)">Profile</a></li>
+                }
                 <li><button id="nav-sign-out" class="dropdown-item" (click)="logout()">Sign out</button></li>
               </ul>
             }
@@ -34,9 +39,11 @@
       </div>
     </div>
   </nav>
+  }
   @if (logoutError()) { <div class="alert alert-danger m-3" role="alert">{{ logoutError() }}</div> }
   <router-outlet></router-outlet>
   <ng-toast />
+  @if (!kiosk()) {
   <footer class="fixed-bottom text-center">
     <!-- <p class="m-1">
         This service monitoring tool provides visual representation on the status of sets of heterogeneous web services.
@@ -48,4 +55,5 @@
       Preston Lee. All rights reserved.</span>
 
   </footer>
+  }
 </div>

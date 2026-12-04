@@ -1,3 +1,5 @@
+import type { ServiceListResponse } from '@stakeout/core';
+import { map } from 'rxjs';
 import { Service } from '@angular/core';
 import { HttpParams } from '@angular/common/http';
 import { BaseService } from './base.service';
@@ -23,22 +25,26 @@ export class ServiceService extends BaseService {
     dashboard: Dashboard,
     screenshots: boolean,
     sort = 'name',
-    order = 'desc'
+    order = 'desc',
+    options: { ids?: string[]; text?: string; page?: number; limit?: number } = {}
   ) {
-    const params = new HttpParams()
+    let params = new HttpParams()
       .set('sort', sort)
       .set('order', order)
       .set('screenshots', screenshots ? 'urls' : 'false');
-    return this.http.get<MonitoredService[]>(this.url(dashboard), {
+    if (options.ids) params = params.set('ids', options.ids.join(','));
+    if (options.text) params = params.set('text', options.text);
+    params = params.set('page', options.page ?? 1).set('limit', options.limit ?? 100);
+    return this.http.get<ServiceListResponse>(this.url(dashboard), {
       headers: this.headers(),
       params,
-    });
+    }).pipe(map(response => response.services.map(service => Object.assign(new MonitoredService(), service))));
   }
 
   create(dashboard: Dashboard, service: MonitoredService) {
     return this.http.post<MonitoredService>(
       this.url(dashboard),
-      { dashboard_id: dashboard.id, service },
+      this.payload(service),
       { headers: this.headers() }
     );
   }
@@ -46,9 +52,14 @@ export class ServiceService extends BaseService {
   update(dashboard: Dashboard, service: MonitoredService) {
     return this.http.put<MonitoredService>(
       `${this.url(dashboard)}/${service.id}`,
-      { dashboard, service },
+      this.payload(service),
       { headers: this.headers() }
     );
+  }
+
+  private payload(service: MonitoredService) {
+    const { name, host, port, http, https, http_path, http_preview, body_assert_kind, body_assert_expression, body_assert_expected } = service;
+    return {name,host,port,http,https,http_path,http_preview,body_assert_kind,body_assert_expression,body_assert_expected};
   }
 
   delete(dashboard: Dashboard, service: MonitoredService) {

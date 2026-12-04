@@ -1,0 +1,178 @@
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h2 class="h5 mb-0">Jobs</h2>
+  <div class="btn-group" role="tablist">
+    <button type="button" class="btn btn-sm btn-outline-secondary" [class.active]="tab() === 'runs'" (click)="tab.set('runs')">Runs</button>
+    <button type="button" class="btn btn-sm btn-outline-secondary" [class.active]="tab() === 'schedules'" (click)="tab.set('schedules')">Schedules</button>
+  </div>
+</div>
+@if (error()) { <div id="jobs-error" class="alert alert-danger" role="alert">{{ error() }}</div> }
+@if (message()) { <div id="jobs-message" class="alert alert-success" role="status">{{ message() }}</div> }
+
+@if (tab() === 'runs') {
+  <p class="text-secondary">Pending {{ stats()['pending'] || 0 }} · Running {{ stats()['running'] || 0 }} · Completed {{ stats()['completed'] || 0 }} · Failed {{ stats()['failed'] || 0 }} · Cancelled {{ stats()['cancelled'] || 0 }}</p>
+  <form class="row g-3 mb-4" (submit)="$event.preventDefault(); trigger()">
+    <div class="col-12 col-md-4">
+      <div class="form-floating">
+        <select id="jobs-trigger-type" class="form-select" [ngModel]="triggerType()" (ngModelChange)="chooseType($event)" [ngModelOptions]="{standalone: true}">
+          @for (type of types(); track type.jobType) { <option [value]="type.jobType">{{ type.name }}</option> }
+        </select>
+        <label for="jobs-trigger-type">Job type</label>
+      </div>
+    </div>
+    <div class="col-12">
+      <div class="form-floating">
+        <textarea id="jobs-trigger-payload" class="form-control" style="height: 8rem" placeholder="Payload" [value]="triggerPayload()" (input)="triggerPayload.set($any($event.target).value)"></textarea>
+        <label for="jobs-trigger-payload">Payload</label>
+      </div>
+    </div>
+    <div class="col-12"><button id="jobs-trigger" type="submit" class="btn btn-primary" [disabled]="busy()">Queue job</button></div>
+  </form>
+  <div class="row g-3 mb-4">
+    <div class="col-12 col-md-4">
+      <div class="form-floating">
+        <select id="jobs-status-filter" class="form-select" [value]="statusFilter()" (change)="statusFilter.set($any($event.target).value); refresh(true)">
+          <option value="">All statuses</option>
+          <option value="pending">Pending</option>
+          <option value="running">Running</option>
+          <option value="completed">Completed</option>
+          <option value="failed">Failed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+        <label for="jobs-status-filter">Status</label>
+      </div>
+    </div>
+  </div>
+  <div class="table-responsive">
+    <table class="table table-sm align-middle">
+      <thead><tr><th>When</th><th>Type</th><th>Status</th><th>Progress</th><th></th></tr></thead>
+      <tbody>
+        @for (job of jobs(); track job.id) {
+          <tr [class.table-active]="selectedJobId() === job.id" (click)="select(job)">
+            <td>{{ job.createdAt | date:'short' }}</td>
+            <td>{{ job.jobType }}</td>
+            <td>{{ job.status }}</td>
+            <td>{{ job.progressPct }}% <span class="text-secondary">({{ job.processedItems }}@if (job.totalItems) { / {{ job.totalItems }} })</span></td>
+            <td class="text-end">
+              @if (job.status === 'pending' || job.status === 'running') {
+                <button type="button" class="btn btn-sm btn-outline-danger" (click)="$event.stopPropagation(); cancel(job)" [disabled]="busy()">Cancel</button>
+              }
+            </td>
+          </tr>
+        } @empty { <tr><td colspan="5">No jobs yet.</td></tr> }
+      </tbody>
+    </table>
+  </div>
+  @if (selected(); as job) {
+    <div class="border rounded p-3 mb-4">
+      <h3 class="h6">{{ job.jobType }}</h3>
+      @if (job.errorMessage) { <p class="text-danger">{{ job.errorMessage }}</p> }
+      <pre class="mb-0 small">{{ job.result ? (job.result | json) : 'No result yet.' }}</pre>
+    </div>
+  }
+  <h3 class="h6">Prune job history</h3>
+  <form class="row g-3 align-items-end" (submit)="$event.preventDefault(); prune()">
+    <div class="col-12 col-md-4">
+      @for (status of ['completed', 'failed', 'cancelled']; track status) {
+        <div class="form-check">
+          <input class="form-check-input" type="checkbox" [id]="'jobs-prune-' + status" [checked]="pruneStatuses().includes(status)" (change)="togglePruneStatus(status, $any($event.target).checked)" />
+          <label class="form-check-label" [for]="'jobs-prune-' + status">{{ status }}</label>
+        </div>
+      }
+    </div>
+    <div class="col-12 col-md-4">
+      <div class="form-floating">
+        <input id="jobs-prune-before" type="datetime-local" class="form-control" placeholder="Created before" [value]="pruneBefore()" (input)="pruneBefore.set($any($event.target).value)" />
+        <label for="jobs-prune-before">Created before</label>
+      </div>
+    </div>
+    <div class="col-6 col-md-2">
+      <div class="form-floating">
+        <input id="jobs-prune-limit" type="number" min="0" class="form-control" placeholder="Limit" [value]="pruneLimit()" (input)="pruneLimit.set(+$any($event.target).value)" />
+        <label for="jobs-prune-limit">Limit (0 = all)</label>
+      </div>
+    </div>
+    <div class="col-6 col-md-2"><button id="jobs-prune" type="submit" class="btn btn-outline-danger" [disabled]="busy()">Prune</button></div>
+  </form>
+} @else {
+  <form class="row g-3 mb-4" (submit)="$event.preventDefault(); saveSchedule()">
+    <div class="col-12 col-md-6">
+      <div class="form-floating">
+        <input id="schedule-name" class="form-control" placeholder="Name" [value]="scheduleDraft().name" (input)="scheduleDraft.set({ ...scheduleDraft(), name: $any($event.target).value })" />
+        <label for="schedule-name">Name</label>
+      </div>
+    </div>
+    <div class="col-12 col-md-6">
+      <div class="form-floating">
+        <input id="schedule-description" class="form-control" placeholder="Description" [value]="scheduleDraft().description" (input)="scheduleDraft.set({ ...scheduleDraft(), description: $any($event.target).value })" />
+        <label for="schedule-description">Description</label>
+      </div>
+    </div>
+    <div class="col-12 col-md-6">
+      <div class="form-floating">
+        <select id="schedule-type" class="form-select" [ngModel]="scheduleDraft().jobType" (ngModelChange)="chooseScheduleType($event)" [ngModelOptions]="{standalone: true}">
+          @for (type of types(); track type.jobType) { <option [value]="type.jobType">{{ type.name }}</option> }
+        </select>
+        <label for="schedule-type">Job type</label>
+      </div>
+    </div>
+    <div class="col-12 col-md-4">
+      <div class="form-floating">
+        <select id="schedule-frequency" class="form-select" [value]="scheduleDraft().frequency" (change)="scheduleDraft.set({ ...scheduleDraft(), frequency: $any($event.target).value })">
+          <option value="every_minute">Every minute</option>
+          <option value="hourly">Hourly</option>
+          <option value="daily">Daily</option>
+        </select>
+        <label for="schedule-frequency">Frequency</label>
+      </div>
+    </div>
+    @if (scheduleDraft().frequency !== 'every_minute') {
+      <div class="col-6 col-md-2">
+        <div class="form-floating">
+          <input id="schedule-minute" type="number" min="0" max="59" class="form-control" placeholder="Minute" [value]="scheduleDraft().minuteOfHour" (input)="scheduleDraft.set({ ...scheduleDraft(), minuteOfHour: +$any($event.target).value })" />
+          <label for="schedule-minute">Minute</label>
+        </div>
+      </div>
+    }
+    @if (scheduleDraft().frequency === 'daily') {
+      <div class="col-6 col-md-2">
+        <div class="form-floating">
+          <input id="schedule-hour" type="number" min="0" max="23" class="form-control" placeholder="Hour" [value]="scheduleDraft().hourOfDay" (input)="scheduleDraft.set({ ...scheduleDraft(), hourOfDay: +$any($event.target).value })" />
+          <label for="schedule-hour">Hour UTC</label>
+        </div>
+      </div>
+    }
+    <div class="col-12">
+      <div class="form-check form-switch">
+        <input id="schedule-enabled" class="form-check-input" type="checkbox" [checked]="scheduleDraft().enabled" (change)="scheduleDraft.set({ ...scheduleDraft(), enabled: $any($event.target).checked })" />
+        <label class="form-check-label" for="schedule-enabled">Enabled</label>
+      </div>
+    </div>
+    <div class="col-12">
+      <div class="form-floating">
+        <textarea id="schedule-payload" class="form-control" style="height: 8rem" placeholder="Payload" [value]="scheduleDraft().payload" (input)="scheduleDraft.set({ ...scheduleDraft(), payload: $any($event.target).value })"></textarea>
+        <label for="schedule-payload">Payload</label>
+      </div>
+    </div>
+    <div class="col-12 d-flex gap-2">
+      <button id="schedule-save" type="submit" class="btn btn-primary" [disabled]="busy()">{{ editingScheduleId() ? 'Update schedule' : 'Create schedule' }}</button>
+      @if (editingScheduleId()) { <button type="button" class="btn btn-outline-secondary" (click)="resetSchedule()">Cancel edit</button> }
+    </div>
+  </form>
+  <div class="list-group">
+    @for (schedule of schedules(); track schedule.id) {
+      <div class="list-group-item">
+        <div class="d-flex justify-content-between gap-2">
+          <div>
+            <strong>{{ schedule.name }}</strong>
+            <div class="text-secondary">{{ schedule.summary }} · {{ schedule.jobType }} · {{ schedule.enabled ? 'Enabled' : 'Disabled' }}@if (schedule.nextRunAt) { · Next {{ schedule.nextRunAt | date:'short' }} }</div>
+          </div>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-sm btn-outline-secondary" (click)="editSchedule(schedule)" [disabled]="busy()">Edit</button>
+            <button type="button" class="btn btn-sm btn-outline-primary" (click)="runSchedule(schedule)" [disabled]="busy()">Run now</button>
+            <button type="button" class="btn btn-sm btn-outline-danger" (click)="deleteSchedule(schedule)" [disabled]="busy()">Delete</button>
+          </div>
+        </div>
+      </div>
+    } @empty { <p class="text-secondary">No schedules.</p> }
+  </div>
+}

@@ -2,9 +2,9 @@
 
 import { Service, computed, inject, signal, DestroyRef } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom, timer, timeout, type Subscription } from 'rxjs';
-import type { SessionDto, UserDto } from '@stakeout/core';
+import type { PrivilegeCode, SessionDto, UserDto } from '@stakeout/core';
 
 export const SESSION_RESTORE_TIMEOUT_MS = 8000;
 
@@ -19,10 +19,42 @@ export class AuthService {
   readonly session = signal<SessionDto | null>(null);
   readonly accountVersion = signal(0);
   readonly isAuthenticated = computed(() => this.session() !== null);
+  readonly can = (code: PrivilegeCode) => this.session()?.permissions[code] === true;
   private restoring?: Promise<void>;
   private expiry?: Subscription;
+  private refreshing?: Promise<void>;
 
-  constructor() { inject(DestroyRef).onDestroy(() => this.expiry?.unsubscribe()); }
+  constructor() {
+    const refresh = () => { if (this.isAuthenticated() && document.visibilityState !== 'hidden') void this.refresh(); };
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    const interval = setInterval(refresh, 30_000);
+    inject(DestroyRef).onDestroy(() => {
+      this.expiry?.unsubscribe(); clearInterval(interval);
+      window.removeEventListener('focus', refresh); document.removeEventListener('visibilitychange', refresh);
+    });
+  }
+
+  refresh(): Promise<void> {
+    if (this.refreshing) return this.refreshing;
+    const version = this.accountVersion();
+    return this.refreshing = firstValueFrom(this.http.get<SessionDto>(`${API_URL}/auth/session`).pipe(timeout(SESSION_RESTORE_TIMEOUT_MS)))
+      .then(dto => {
+        if (version !== this.accountVersion()) return;
+        const current = this.session();
+        const unchanged = current?.user.id === dto.user.id && JSON.stringify(current.permissions) === JSON.stringify(dto.permissions);
+        if (unchanged) { this.session.set(dto); this.scheduleExpiry(dto); }
+        else this.acceptSession(dto, version);
+      })
+      .catch(error => { if (version === this.accountVersion() && error instanceof HttpErrorResponse && error.status === 401) this.clear(); })
+      .finally(() => { this.refreshing = undefined; });
+  }
+
+  private scheduleExpiry(dto: SessionDto): void {
+    this.expiry?.unsubscribe();
+    const expiresAt = Date.parse(dto.expiresAt);
+    if (Number.isFinite(expiresAt)) this.expiry = timer(Math.max(0, expiresAt - Date.now())).subscribe(() => this.clear());
+  }
 
   restore(): Promise<void> {
     if (this.restoring) return this.restoring;
@@ -44,8 +76,7 @@ export class AuthService {
     this.expiry?.unsubscribe();
     this.session.set(dto);
     this.accountVersion.update(v => v + 1);
-    const expiresAt = Date.parse(dto.expiresAt);
-    if (Number.isFinite(expiresAt)) this.expiry = timer(Math.max(0, expiresAt - Date.now())).subscribe(() => this.clear());
+    this.scheduleExpiry(dto);
     return true;
   }
 
@@ -54,6 +85,11 @@ export class AuthService {
   }
 
   async logout(): Promise<void> {
+    if (this.session()?.authMethod === 'sso') {
+      this.clear();
+      window.location.assign(`${API_URL}/sso/logout`);
+      return;
+    }
     const version = this.accountVersion();
     await firstValueFrom(this.http.post<void>(`${API_URL}/auth/logout`, {}));
     if (version === this.accountVersion()) this.clear();

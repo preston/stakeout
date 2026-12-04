@@ -4,7 +4,7 @@ import { reconcileServiceHistory } from '../history/recording.ts';
 
 export const STALE_CHECK_MS = 60_000;
 export const DEFAULT_LEASE_MS = 90_000;
-export type JobKind = 'availability' | 'screenshot';
+export type JobKind = 'availability' | 'screenshot' | 'failure_screenshot';
 
 let pool: Pool | undefined;
 let configuredDatabaseUrl: string | undefined;
@@ -47,6 +47,7 @@ export interface ServiceCheckJob {
   lockedBy: string | null;
   attempts: number;
   maxAttempts: number;
+  incidentId?: string | null;
 }
 
 function validateAge(maxAgeMs: number): void {
@@ -99,6 +100,20 @@ export function enqueueChecksOlderThanFiveMinutes(): Promise<number> {
   return enqueueStaleServiceChecks(5 * STALE_CHECK_MS);
 }
 
+/** A running older capture keeps its lease; the service retains the newer request. */
+export async function enqueueFailureScreenshot(serviceId: string, incidentId?: string, database: Pick<Pool,'query'> = jobDatabase(), delayMs = 0): Promise<void> {
+  await database.query(
+    `INSERT INTO "ServiceCheckJob" ("serviceId",kind,status,"availableAt",attempts,"maxAttempts","incidentId")
+     SELECT s.id,'failure_screenshot','pending',now()+$3 * interval '1 millisecond',0,1,s."failureScreenshotRequestedIncidentId"
+     FROM "Service" s JOIN "Dashboard" d ON d.id=s."dashboardId"
+     WHERE s.id=$1 AND s."failureScreenshotRequestedIncidentId" IS NOT NULL
+       AND ($2::uuid IS NULL OR s."failureScreenshotRequestedIncidentId"=$2::uuid)
+       AND s."alertIncidentId"=s."failureScreenshotRequestedIncidentId" AND d."screenshotsEnabled" AND s."httpPreview" IS TRUE
+     ON CONFLICT ("serviceId",kind) DO UPDATE SET status='pending',"incidentId"=EXCLUDED."incidentId","availableAt"=EXCLUDED."availableAt",attempts=0,
+       "maxAttempts"=1,"lockedBy"=NULL,"leaseExpiresAt"=NULL,"lastError"=NULL,"completedAt"=NULL,"updatedAt"=now()
+     WHERE "ServiceCheckJob".status <> 'running'`,[serviceId,incidentId ?? null,delayMs]);
+}
+
 /** Fill missing durable rows. Due timestamps coalesce missed checks into one run. */
 export async function scheduleDueServiceJobs(): Promise<number> {
   const result = await jobDatabase().query(
@@ -115,7 +130,13 @@ export async function scheduleDueServiceJobs(): Promise<number> {
      FOR KEY SHARE OF s SKIP LOCKED
      ON CONFLICT ("serviceId", kind) DO NOTHING`,
   );
-  return result.rowCount ?? 0;
+  const failures = await jobDatabase().query(`INSERT INTO "ServiceCheckJob" ("serviceId",kind,"incidentId")
+    SELECT s.id,'failure_screenshot',s."failureScreenshotRequestedIncidentId" FROM "Service" s JOIN "Dashboard" d ON d.id=s."dashboardId"
+    WHERE s."failureScreenshotRequestedIncidentId" IS NOT NULL AND s."alertIncidentId"=s."failureScreenshotRequestedIncidentId"
+      AND d."screenshotsEnabled" AND s."httpPreview" IS TRUE AND (s.http IS TRUE OR s.https IS TRUE)
+    ON CONFLICT ("serviceId",kind) DO UPDATE SET "incidentId"=EXCLUDED."incidentId","availableAt"=now(),status='pending'
+    WHERE "ServiceCheckJob".status<>'running' AND "ServiceCheckJob"."incidentId" IS DISTINCT FROM EXCLUDED."incidentId"`);
+  return (result.rowCount ?? 0)+(failures.rowCount ?? 0);
 }
 
 export async function recoverExpiredJobs(): Promise<number> {
@@ -209,7 +230,8 @@ export async function claimNextJob(
            OR ($3 = 'screenshot' AND d."screenshotsEnabled" AND s."httpPreview" IS TRUE
              AND d."screenshotDemandUntil" > now()
              AND (s."screenshotCheckedAt" IS NULL OR s."screenshotCheckedAt" <= (now() AT TIME ZONE 'UTC')
-               - d."screenshotIntervalSeconds" * interval '1 second')))
+               - d."screenshotIntervalSeconds" * interval '1 second'))
+           OR ($3 = 'failure_screenshot' AND d."screenshotsEnabled" AND s."httpPreview" IS TRUE AND q."incidentId"=s."failureScreenshotRequestedIncidentId" AND q."incidentId"=s."alertIncidentId"))
        ORDER BY q."availableAt", q."createdAt", q.id
        FOR UPDATE OF q SKIP LOCKED LIMIT 1
      ) RETURNING j.*`,
@@ -229,6 +251,11 @@ export async function heartbeatJob(job: ServiceCheckJob, leaseMs = DEFAULT_LEASE
 
 export async function failJob(job: ServiceCheckJob, error: unknown): Promise<void> {
   const message = error instanceof Error ? error.message : String(error);
+  if (job.kind === 'failure_screenshot') {
+    await jobDatabase().query(`UPDATE "ServiceCheckJob" SET status='pending',"availableAt"=now()+interval '1 minute',"lockedBy"=NULL,"leaseExpiresAt"=NULL,"lastError"=$3 WHERE id=$1 AND "lockedBy"=$2 AND status='running' AND "leaseExpiresAt">clock_timestamp()`, [job.id, job.lockedBy,message.slice(0,2000)]);
+    console.error('Failure screenshot failed:', message);
+    return;
+  }
   await jobDatabase().query(
     `UPDATE "ServiceCheckJob"
      SET status = 'pending',
@@ -267,6 +294,13 @@ export async function withOwnedJob(
     );
     if (owned.rowCount === 0) { await client.query('ROLLBACK'); return false; }
     const accepted = await action(client);
+    if (job.kind === 'failure_screenshot') {
+      await client.query(`DELETE FROM "ServiceCheckJob" WHERE id=$1 AND "lockedBy"=$2`, [job.id, job.lockedBy]);
+      const pending = (await client.query<{ failureScreenshotRequestedIncidentId: string | null }>(`SELECT "failureScreenshotRequestedIncidentId" FROM "Service" WHERE id=$1`,[job.serviceId])).rows[0]?.failureScreenshotRequestedIncidentId;
+      if (pending) await enqueueFailureScreenshot(job.serviceId,pending,client,accepted===false && pending===job.incidentId ? 60_000 : 0);
+      await client.query('COMMIT');
+      return true;
+    }
     await client.query(
       `UPDATE "ServiceCheckJob" j SET status = 'pending', "completedAt" = now(), "updatedAt" = now(),
          "availableAt" = CASE WHEN $2::boolean THEN clock_timestamp() ELSE clock_timestamp()

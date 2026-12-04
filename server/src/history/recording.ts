@@ -36,7 +36,9 @@ interface HistoryService extends QueryResultRow {
   http: boolean | null;
   https: boolean | null;
   httpPath: string;
-  httpXquery: string | null;
+  bodyAssertKind: string | null;
+  bodyAssertExpression: string | null;
+  bodyAssertExpected: string | null;
   historyStartedAt: Date;
   dashboardHistoryStartedAt: Date;
   monitoringEnabled: boolean;
@@ -59,7 +61,7 @@ const known = (state: string) => ['up', 'degraded', 'down'].includes(state);
 
 async function serviceFor(db: HistoryDatabase, serviceId: string): Promise<HistoryService | undefined> {
   const result = await db.query<HistoryService>(`SELECT s.id,s."configRevision",s.host,s.port,s.http,s.https,
-    s."httpPath",s."httpXquery",s."historyStartedAt",d."historyStartedAt" AS "dashboardHistoryStartedAt",
+    s."httpPath",s."bodyAssertKind",s."bodyAssertExpression",s."bodyAssertExpected",s."historyStartedAt",d."historyStartedAt" AS "dashboardHistoryStartedAt",
     d."monitoringEnabled",d."checkIntervalSeconds"
     FROM "Service" s JOIN "Dashboard" d ON d.id=s."dashboardId" WHERE s.id=$1`, [serviceId]);
   return result.rows[0];
@@ -70,10 +72,11 @@ async function configurationFor(db: HistoryDatabase, service: HistoryService, at
     WHERE "serviceId"=$1 AND revision=$2`, [service.id,service.configRevision])).rows[0];
   if (existing) return existing.id;
   const result = await db.query<{ id: string }>(`INSERT INTO "ServiceConfiguration"
-    ("serviceId",revision,"createdAt",host,port,http,https,"httpPath","httpXquery")
-    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+    ("serviceId",revision,"createdAt",host,port,http,https,"httpPath","bodyAssertKind","bodyAssertExpression","bodyAssertExpected")
+    VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
     ON CONFLICT ("serviceId",revision) DO NOTHING RETURNING id`,
-  [service.id,service.configRevision,at,service.host,service.port,!!service.http,!!service.https,service.httpPath,service.httpXquery]);
+  [service.id,service.configRevision,at,service.host,service.port,!!service.http,!!service.https,service.httpPath,
+    service.bodyAssertKind,service.bodyAssertExpression,service.bodyAssertExpected]);
   return result.rows[0]?.id ?? (await db.query<{ id: string }>(`SELECT id FROM "ServiceConfiguration"
     WHERE "serviceId"=$1 AND revision=$2`, [service.id,service.configRevision])).rows[0]!.id;
 }
@@ -137,21 +140,25 @@ export async function reconcileServiceHistory(db: HistoryDatabase, serviceId: st
 }
 
 /** Writes accepted observations only, inside the transaction owning the job lease. */
+export function observedAvailabilityState(observation: AvailabilityObservation): AvailabilityState {
+  const checks = [observation.http, observation.https].filter((value): value is ProtocolObservation => value !== null);
+  const successes = checks.filter(check => check.up).length;
+  return successes === checks.length ? 'up' : successes === 0 ? 'down' : 'degraded';
+}
+
 export async function recordAvailabilityObservation(db: HistoryDatabase, serviceId: string,
-  observation: AvailabilityObservation, at = new Date()): Promise<void> {
+  observation: AvailabilityObservation, at = new Date()): Promise<boolean> {
   const service = await serviceFor(db,serviceId);
-  if (!service?.monitoringEnabled || (!service.http && !service.https)) return;
+  if (!service?.monitoringEnabled || (!service.http && !service.https)) return false;
   const current = await reconcileServiceHistory(db,serviceId,at);
-  if (!current) return;
-  if (at.getTime() < current.startedAt.getTime()) return;
+  if (!current) return false;
+  if (at.getTime() < current.startedAt.getTime()) return false;
   // Defensive idempotency complements job ownership: never count one observation twice.
-  if (current.lastObservedAt && current.lastObservedAt.getTime() >= at.getTime()) return;
+  if (current.lastObservedAt && current.lastObservedAt.getTime() >= at.getTime()) return false;
   const http = service.http ? observation.http : null;
   const https = service.https ? observation.https : null;
   if ((service.http && !http) || (service.https && !https)) throw new Error('Enabled protocols require complete observations');
-  const checks = [http,https].filter((value): value is ProtocolObservation => value !== null);
-  const successes = checks.filter(check => check.up).length;
-  const state: AvailabilityState = successes === checks.length ? 'up' : successes === 0 ? 'down' : 'degraded';
+  const state = observedAvailabilityState({ http, https });
   const httpState = http ? http.up ? 'up' : 'down' : null;
   const httpsState = https ? https.up ? 'up' : 'down' : null;
   const accepted = { http,https };
@@ -191,51 +198,90 @@ export async function recordAvailabilityObservation(db: HistoryDatabase, service
       "httpsDurationMax"=GREATEST("PerformanceAggregate"."httpsDurationMax",EXCLUDED."httpsDurationMax") RETURNING "serviceId"`,
     [serviceId,resolution,bucket,...values(http),...values(https)]);
   }
+  return true;
 }
 
-/** A bounded, restart-safe maintenance pass. A session-wide lock avoids duplicate pruning. */
-export async function pruneHistory(pool: Pool, batchSize = 1000): Promise<number> {
+/** A bounded, restart-safe maintenance pass. A session-wide lock avoids duplicate pruning.
+ *  Without olderThan, rows follow each dashboard's retention. With olderThan, closed history at or before that instant is removed even when retention would keep it. */
+export async function pruneHistory(pool: Pool, batchSize = 1000, olderThan?: Date, asOf = new Date()): Promise<number> {
+  return (await pruneHistoryBatch(pool,batchSize,olderThan,asOf)).deleted;
+}
+
+export async function pruneHistoryBatch(pool: Pool, batchSize = 1000, olderThan?: Date, asOf = new Date()): Promise<{deleted:number;watermarksAdvanced:number}> {
   if (!Number.isSafeInteger(batchSize) || batchSize <= 0) throw new Error('History prune batch size must be positive');
+  if (!Number.isFinite(asOf.getTime())) throw new Error('Invalid retention reference time');
+  if (olderThan !== undefined && (!Number.isFinite(olderThan.getTime()) || olderThan > asOf)) throw new Error('olderThan must be a valid date that is not in the future');
   const client = await pool.connect();
   let deleted = 0;
+  let watermarksAdvanced = 0;
   try {
     await client.query('BEGIN');
     const locked = (await client.query<{ locked: boolean }>('SELECT pg_try_advisory_xact_lock(684561113020261020) AS locked')).rows[0]!.locked;
-    if (!locked) { await client.query('ROLLBACK'); return 0; }
+    if (!locked) { await client.query('ROLLBACK'); return {deleted:0,watermarksAdvanced:0}; }
     // Take service locks before dependent history locks, matching completions.
     // SKIP LOCKED lets live checks and administration proceed during pruning.
-    await client.query(`WITH candidates AS (
-      SELECT s.id,now()-d."availabilityRetentionDays"*interval '1 day' AS cutoff
-      FROM "Service" s JOIN "Dashboard" d ON d.id=s."dashboardId"
-      WHERE d."availabilityRetentionDays" IS NOT NULL
-      AND (s."availabilityPrunedBefore" IS NULL OR s."availabilityPrunedBefore" < now()-d."availabilityRetentionDays"*interval '1 day')
-      ORDER BY s."availabilityPrunedBefore"+d."availabilityRetentionDays"*interval '1 day' ASC NULLS FIRST,s.id
-      LIMIT $1 FOR UPDATE OF s SKIP LOCKED)
-      UPDATE "Service" s SET "availabilityPrunedBefore"=c.cutoff FROM candidates c WHERE s.id=c.id`, [batchSize]);
-    const intervals = await client.query(`DELETE FROM "AvailabilityInterval" WHERE id IN (
-      SELECT i.id FROM "AvailabilityInterval" i JOIN "Service" s ON s.id=i."serviceId"
-      WHERE i."endedAt" IS NOT NULL AND i."endedAt" <= s."availabilityPrunedBefore"
-      ORDER BY i."endedAt" LIMIT $1 FOR UPDATE OF i SKIP LOCKED)`, [batchSize]);
-    deleted += intervals.rowCount ?? 0;
-    const aggregates = await client.query(`DELETE FROM "PerformanceAggregate" a WHERE
-      (a."serviceId",a.resolution,a."bucketStart") IN (
-        SELECT p."serviceId",p.resolution,p."bucketStart" FROM "PerformanceAggregate" p
-        JOIN "Service" s ON s.id=p."serviceId" JOIN "Dashboard" d ON d.id=s."dashboardId"
-        WHERE (p.resolution='hour' AND d."hourlyRetentionDays" IS NOT NULL
-          AND p."bucketStart" + interval '1 hour' <= now()-d."hourlyRetentionDays"*interval '1 day')
-        OR (p.resolution='day' AND d."dailyRetentionDays" IS NOT NULL
-          AND p."bucketStart" + interval '1 day' <= now()-d."dailyRetentionDays"*interval '1 day')
-        ORDER BY p."bucketStart" LIMIT $1 FOR UPDATE OF p SKIP LOCKED
-      )`, [batchSize]);
-    deleted += aggregates.rowCount ?? 0;
-    const configurations = await client.query(`DELETE FROM "ServiceConfiguration" WHERE id IN (
-      SELECT c.id FROM "ServiceConfiguration" c JOIN "Service" s ON s.id=c."serviceId"
-      WHERE c.revision<>s."configRevision" AND c."createdAt"<=s."availabilityPrunedBefore"
-      AND NOT EXISTS (SELECT 1 FROM "AvailabilityInterval" i WHERE i."configurationId"=c.id)
-      ORDER BY c."createdAt" LIMIT $1 FOR UPDATE OF c SKIP LOCKED)`, [batchSize]);
-    deleted += configurations.rowCount ?? 0;
+    if (olderThan) {
+      const watermark = await client.query(`WITH candidates AS (
+        SELECT s.id,$2::timestamptz AS cutoff FROM "Service" s
+        WHERE s."availabilityPrunedBefore" IS NULL OR s."availabilityPrunedBefore" < $2::timestamptz
+        ORDER BY s."availabilityPrunedBefore" ASC NULLS FIRST,s.id
+        LIMIT $1 FOR UPDATE OF s SKIP LOCKED)
+        UPDATE "Service" s SET "availabilityPrunedBefore"=c.cutoff FROM candidates c WHERE s.id=c.id`, [batchSize, olderThan]);
+      watermarksAdvanced += watermark.rowCount ?? 0;
+      const intervals = await client.query(`DELETE FROM "AvailabilityInterval" WHERE id IN (
+        SELECT i.id FROM "AvailabilityInterval" i JOIN "Service" s ON s.id=i."serviceId"
+        WHERE i."endedAt" IS NOT NULL AND i."endedAt" <= s."availabilityPrunedBefore" AND i."endedAt" <= $2::timestamptz
+        ORDER BY i."endedAt" LIMIT $1 FOR UPDATE OF i SKIP LOCKED)`, [batchSize, olderThan]);
+      deleted += intervals.rowCount ?? 0;
+      const aggregates = await client.query(`DELETE FROM "PerformanceAggregate" a WHERE
+        (a."serviceId",a.resolution,a."bucketStart") IN (
+          SELECT p."serviceId",p.resolution,p."bucketStart" FROM "PerformanceAggregate" p
+          WHERE (p.resolution='hour' AND p."bucketStart" + interval '1 hour' <= $2::timestamptz)
+            OR (p.resolution='day' AND p."bucketStart" + interval '1 day' <= $2::timestamptz)
+          ORDER BY p."bucketStart" LIMIT $1 FOR UPDATE OF p SKIP LOCKED
+        )`, [batchSize, olderThan]);
+      deleted += aggregates.rowCount ?? 0;
+      const configurations = await client.query(`DELETE FROM "ServiceConfiguration" WHERE id IN (
+        SELECT c.id FROM "ServiceConfiguration" c JOIN "Service" s ON s.id=c."serviceId"
+        WHERE c.revision<>s."configRevision" AND c."createdAt"<=s."availabilityPrunedBefore" AND c."createdAt"<=$2::timestamptz
+        AND NOT EXISTS (SELECT 1 FROM "AvailabilityInterval" i WHERE i."configurationId"=c.id)
+        ORDER BY c."createdAt" LIMIT $1 FOR UPDATE OF c SKIP LOCKED)`, [batchSize, olderThan]);
+      deleted += configurations.rowCount ?? 0;
+    } else {
+      const watermark = await client.query(`WITH candidates AS (
+        SELECT s.id,$2::timestamptz-d."availabilityRetentionDays"*interval '1 day' AS cutoff
+        FROM "Service" s JOIN "Dashboard" d ON d.id=s."dashboardId"
+        WHERE d."availabilityRetentionDays" IS NOT NULL
+        AND (s."availabilityPrunedBefore" IS NULL OR s."availabilityPrunedBefore" < $2::timestamptz-d."availabilityRetentionDays"*interval '1 day')
+        ORDER BY s."availabilityPrunedBefore"+d."availabilityRetentionDays"*interval '1 day' ASC NULLS FIRST,s.id
+        LIMIT $1 FOR UPDATE OF s SKIP LOCKED)
+        UPDATE "Service" s SET "availabilityPrunedBefore"=c.cutoff FROM candidates c WHERE s.id=c.id`, [batchSize, asOf]);
+      watermarksAdvanced += watermark.rowCount ?? 0;
+      const intervals = await client.query(`DELETE FROM "AvailabilityInterval" WHERE id IN (
+        SELECT i.id FROM "AvailabilityInterval" i JOIN "Service" s ON s.id=i."serviceId"
+        WHERE i."endedAt" IS NOT NULL AND i."endedAt" <= s."availabilityPrunedBefore"
+        ORDER BY i."endedAt" LIMIT $1 FOR UPDATE OF i SKIP LOCKED)`, [batchSize]);
+      deleted += intervals.rowCount ?? 0;
+      const aggregates = await client.query(`DELETE FROM "PerformanceAggregate" a WHERE
+        (a."serviceId",a.resolution,a."bucketStart") IN (
+          SELECT p."serviceId",p.resolution,p."bucketStart" FROM "PerformanceAggregate" p
+          JOIN "Service" s ON s.id=p."serviceId" JOIN "Dashboard" d ON d.id=s."dashboardId"
+          WHERE (p.resolution='hour' AND d."hourlyRetentionDays" IS NOT NULL
+            AND p."bucketStart" + interval '1 hour' <= $2::timestamptz-d."hourlyRetentionDays"*interval '1 day')
+          OR (p.resolution='day' AND d."dailyRetentionDays" IS NOT NULL
+            AND p."bucketStart" + interval '1 day' <= $2::timestamptz-d."dailyRetentionDays"*interval '1 day')
+          ORDER BY p."bucketStart" LIMIT $1 FOR UPDATE OF p SKIP LOCKED
+        )`, [batchSize, asOf]);
+      deleted += aggregates.rowCount ?? 0;
+      const configurations = await client.query(`DELETE FROM "ServiceConfiguration" WHERE id IN (
+        SELECT c.id FROM "ServiceConfiguration" c JOIN "Service" s ON s.id=c."serviceId"
+        WHERE c.revision<>s."configRevision" AND c."createdAt"<=s."availabilityPrunedBefore"
+        AND NOT EXISTS (SELECT 1 FROM "AvailabilityInterval" i WHERE i."configurationId"=c.id)
+        ORDER BY c."createdAt" LIMIT $1 FOR UPDATE OF c SKIP LOCKED)`, [batchSize]);
+      deleted += configurations.rowCount ?? 0;
+    }
     await client.query('COMMIT');
-    return deleted;
+    return {deleted,watermarksAdvanced};
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

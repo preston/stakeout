@@ -50,7 +50,7 @@ describe('ServiceCardComponent', () => {
     const opened = vi.fn();
     component.screenshotOpened.subscribe(opened);
     const service = Object.assign(new MonitoredService(), { id: 'service-1', name: 'Example',
-      screenshot: { preview_url: '/images/preview.webp', original_url: '/images/original.png' } });
+      screenshot: { captured_at: null, last_attempt_at: null, last_error: null, stale: false, preview_url: '/images/preview.webp', original_url: '/images/original.png' } });
     fixture.componentRef.setInput('service', service);
     fixture.detectChanges();
     const image = fixture.nativeElement.querySelector('img') as HTMLImageElement;
@@ -63,9 +63,30 @@ describe('ServiceCardComponent', () => {
     expect(fixture.nativeElement.querySelector('img[src="/images/original.png"]')).toBeNull();
   });
 
+  it('passes the selected compact timeline bounds through the service-card event', () => {
+    const selected = vi.fn(); component.historyOpened.subscribe(selected);
+    const period = {from:'2026-10-19T11:00:00Z',to:'2026-10-19T12:00:00Z',state:'down',states:['down']};
+    const statistics = {uptime_percent:0,coverage_percent:100,down_ms:3600000};
+    fixture.componentRef.setInput('service',Object.assign(new MonitoredService(),{id:'s'}));
+    fixture.componentRef.setInput('history',{timeline:[period],statistics}); fixture.detectChanges();
+    fixture.nativeElement.querySelector('.availability-strip button').click();
+    expect(selected).toHaveBeenCalledWith({serviceId:'s',period});
+  });
+
+  it('labels retained captures and exposes only the current incident image', () => {
+    const opened = vi.fn(); component.failureScreenshotOpened.subscribe(opened);
+    const image = {captured_at:null,last_attempt_at:new Date().toISOString(),last_error:'Capture timed out',stale:true,preview_url:'/v2/preview',original_url:'/v2/image'};
+    fixture.componentRef.setInput('service',Object.assign(new MonitoredService(),{id:'s',name:'Example',screenshot:image,failure_screenshot:{...image,incident_id:'current-incident'}})); fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Preview capture time unknown'); expect(fixture.nativeElement.textContent).toContain('Last good preview'); expect(fixture.nativeElement.textContent).toContain('Capture timed out');
+    fixture.nativeElement.querySelector('[aria-label="View failure screenshot for Example"]').click(); expect(opened).toHaveBeenCalledWith('s');
+    fixture.componentRef.setInput('service',Object.assign(new MonitoredService(),{id:'s',name:'Example',screenshot_status:{last_attempt_at:new Date().toISOString(),last_error:'First capture failed'}})); fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Preview unavailable: First capture failed');
+    expect(fixture.nativeElement.querySelector('[aria-label="View failure screenshot for Example"]')).toBeNull();
+  });
+
   it('retries a failed preview after a successful dashboard refresh with the same image URL', () => {
     const service = Object.assign(new MonitoredService(), { id: 'service-1', name: 'Example',
-      screenshot: { preview_url: '/images/preview.webp', original_url: '/images/original.png' } });
+      screenshot: { captured_at: null, last_attempt_at: null, last_error: null, stale: false, preview_url: '/images/preview.webp', original_url: '/images/original.png' } });
     fixture.componentRef.setInput('service', service);
     fixture.detectChanges();
     fixture.nativeElement.querySelector('img').dispatchEvent(new Event('error'));

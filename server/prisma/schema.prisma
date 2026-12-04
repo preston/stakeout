@@ -22,6 +22,11 @@ model Dashboard {
   dailyRetentionDays Int?
   availabilityRetentionDays Int?
   historyStartedAt DateTime @default(now()) @db.Timestamptz(6)
+  isPublic Boolean @default(true) @map("public")
+  alertConfirmations Int @default(2)
+  alertOnDegraded Boolean @default(true)
+  alertOnRecovery Boolean @default(true)
+  alertDestinations DashboardAlertDestination[]
 }
 
 model Service {
@@ -35,8 +40,21 @@ model Service {
   httpPath              String            @default("") @db.VarChar
   httpPathLast          Boolean?          @default(false)
   httpsPathLast         Boolean?          @default(false)
-  httpXquery            String?           @db.VarChar
-  httpXqueryLast        Boolean?          @default(false)
+  bodyAssertKind        String?           @db.VarChar
+  bodyAssertExpression  String?           @db.VarChar
+  bodyAssertExpected    String?           @db.VarChar
+  bodyAssertLast        Boolean?
+  alertFailureStreak    Int               @default(0)
+  alertActive           Boolean           @default(false)
+  alertIncidentId       String?           @db.Uuid
+  failureScreenshotIncidentId String?      @db.Uuid
+  failureScreenshotRequestedIncidentId String? @db.Uuid
+  screenshotCapturedAt DateTime?          @db.Timestamptz(6)
+  screenshotLastError String?
+  failureScreenshot     Bytes?
+  failureScreenshotHash String?           @db.VarChar(64)
+  failureScreenshotPreview Bytes?
+  failureScreenshotAt   DateTime?         @db.Timestamptz(6)
   httpPreview           Boolean?          @default(true)
   httpScreenshot        Bytes?
   httpScreenshotHash    String?           @db.VarChar(64)
@@ -63,6 +81,7 @@ model ServiceCheckJob {
   id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   serviceId      String    @db.Uuid
   kind           String    @default("availability")
+  incidentId     String?   @db.Uuid
   status         String    @default("pending")
   availableAt    DateTime  @default(now()) @db.Timestamptz(6)
   lockedBy       String?
@@ -90,7 +109,9 @@ model ServiceConfiguration {
   http Boolean
   https Boolean
   httpPath String
-  httpXquery String?
+  bodyAssertKind String? @db.VarChar
+  bodyAssertExpression String? @db.VarChar
+  bodyAssertExpected String? @db.VarChar
   service Service @relation(fields: [serviceId], references: [id], onDelete: Cascade)
   intervals AvailabilityInterval[]
   @@unique([serviceId, revision])
@@ -140,11 +161,33 @@ model PerformanceAggregate {
   @@index([resolution, bucketStart])
 }
 
+model AlertDestination {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name      String   @unique @db.VarChar
+  kind      String   @db.VarChar
+  enabled   Boolean  @default(true)
+  config    Json
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+  dashboards DashboardAlertDestination[]
+}
+
+model DashboardAlertDestination {
+  dashboardId   String @db.Uuid
+  destinationId String @db.Uuid
+  dashboard     Dashboard        @relation(fields: [dashboardId], references: [id], onDelete: Cascade)
+  destination   AlertDestination @relation(fields: [destinationId], references: [id], onDelete: Cascade)
+
+  @@id([dashboardId, destinationId])
+  @@index([destinationId])
+}
+
 model User {
   id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   username          String    @unique
+  email             String?   @unique
   displayName       String
-  passwordHash      String
+  passwordHash      String?
   isActive          Boolean   @default(true)
   lastLoginAt       DateTime? @db.Timestamptz(6)
   createdAt         DateTime  @default(now()) @db.Timestamptz(6)
@@ -158,18 +201,202 @@ model User {
   dashboardOrder    String    @default("asc")
   serviceSort       String    @default("name")
   serviceOrder      String    @default("asc")
+  ssoIssuer         String?
+  ssoSubject        String?
+  scimExternalId    String?   @unique
+  scimManaged       Boolean   @default(false)
+  scimResourceId    String    @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scimUsername      String?
+  scimDeletedAt     DateTime? @db.Timestamptz(6)
   sessions          Session[]
+  groupMemberships  GroupMember[]
+  roleAssignments   RoleAssignment[]
+  serverJobs        ServerJob[]
+  jobSchedules      JobSchedule[]
+
+  @@unique([ssoIssuer, ssoSubject])
+  @@index([isActive])
 }
 
 model Session {
-  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  userId    String   @db.Uuid
-  tokenHash String   @unique @db.VarChar(64)
-  csrfToken String   @db.VarChar(64)
-  expiresAt DateTime @db.Timestamptz(6)
-  createdAt DateTime @default(now()) @db.Timestamptz(6)
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String   @db.Uuid
+  tokenHash  String   @unique @db.VarChar(64)
+  csrfToken  String   @db.VarChar(64)
+  expiresAt  DateTime @db.Timestamptz(6)
+  createdAt  DateTime @default(now()) @db.Timestamptz(6)
+  authMethod String   @default("local")
+  idToken    String?
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@index([expiresAt])
+}
+
+model Role {
+  id                         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name                       String   @unique
+  description                String?
+  permissionSystemManage     Boolean  @default(false)
+  permissionProfileManage    Boolean  @default(false)
+  permissionDashboardManage  Boolean  @default(false)
+  createdAt                  DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt                  DateTime @updatedAt @db.Timestamptz(6)
+  assignments                RoleAssignment[]
+}
+
+model AccessGroup {
+  id             String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name           String    @unique
+  description    String?
+  scimExternalId String?   @unique
+  scimManaged    Boolean   @default(false)
+  scimResourceId String    @unique @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  scimDeletedAt  DateTime? @db.Timestamptz(6)
+  isActive       Boolean   @default(true)
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+  members        GroupMember[]
+  assignments    RoleAssignment[]
+
+  @@index([isActive])
+}
+
+model GroupMember {
+  id            String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  accessGroupId String    @db.Uuid
+  userId        String    @db.Uuid
+  isActive      Boolean   @default(true)
+  removedAt     DateTime? @db.Timestamptz(6)
+  accessGroup   AccessGroup @relation(fields: [accessGroupId], references: [id], onDelete: Cascade)
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([accessGroupId, userId])
+  @@index([userId])
+}
+
+model RoleAssignment {
+  id              String       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  roleId          String       @db.Uuid
+  assignedUserId  String?      @db.Uuid
+  assignedGroupId String?      @db.Uuid
+  role            Role         @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  assignedUser    User?        @relation(fields: [assignedUserId], references: [id], onDelete: Cascade)
+  assignedGroup   AccessGroup? @relation(fields: [assignedGroupId], references: [id], onDelete: Cascade)
+
+  @@index([roleId])
+  @@index([assignedUserId])
+  @@index([assignedGroupId])
+}
+
+model JobSchedule {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name            String
+  description     String?
+  jobType         String
+  payloadJson     Json      @default("{}")
+  frequency       String
+  minuteOfHour    Int       @default(0)
+  hourOfDay       Int       @default(0)
+  enabled         Boolean   @default(true)
+  nextRunAt       DateTime? @db.Timestamptz(6)
+  lastRunAt       DateTime? @db.Timestamptz(6)
+  createdByUserId String?   @db.Uuid
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(6)
+  createdBy       User?     @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  jobs            ServerJob[]
+
+  @@index([enabled, nextRunAt])
+  @@index([jobType])
+  @@index([createdByUserId])
+}
+
+model ServerJob {
+  id              String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  jobType         String
+  status          String    @default("pending")
+  progressPct     Int       @default(0)
+  totalItems      Int       @default(0)
+  processedItems  Int       @default(0)
+  currentStep     Int       @default(0)
+  totalSteps      Int       @default(0)
+  payloadJson     Json      @default("{}")
+  resultJson      Json?
+  errorMessage    String?
+  availableAt     DateTime  @default(now()) @db.Timestamptz(6)
+  lockedAt        DateTime? @db.Timestamptz(6)
+  lockedBy        String?
+  leaseExpiresAt  DateTime? @db.Timestamptz(6)
+  attempt         Int       @default(0)
+  maxAttempts     Int       @default(3)
+  retryUntil      DateTime? @db.Timestamptz(6)
+  idempotencyKey  String?   @unique
+  scheduleId      String?   @db.Uuid
+  priority        Int       @default(0)
+  startedAt       DateTime? @db.Timestamptz(6)
+  completedAt     DateTime? @db.Timestamptz(6)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(6)
+  createdByUserId String?   @db.Uuid
+  createdBy       User?        @relation(fields: [createdByUserId], references: [id], onDelete: SetNull)
+  schedule        JobSchedule? @relation(fields: [scheduleId], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([status, availableAt])
+  @@index([status, leaseExpiresAt])
+  @@index([jobType])
+  @@index([scheduleId])
+  @@index([createdByUserId])
+}
+
+model SsoLinkAttempt {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId String @db.Uuid
+  sessionId String @db.Uuid
+  stateHash String @unique @db.VarChar(64)
+  expiresAt DateTime @db.Timestamptz(6)
+  usedAt DateTime? @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  @@index([expiresAt])
+}
+
+model AlertEvent {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  sequence BigInt @unique @default(autoincrement())
+  serviceId String @db.Uuid
+  dashboardId String @db.Uuid
+  incidentId String @db.Uuid
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  payloadJson Json
+  @@index([serviceId, sequence])
+}
+
+model AlertDelivery {
+  id String @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  eventId String @db.Uuid
+  destinationId String? @db.Uuid
+  status String @default("pending")
+  attempt Int @default(0)
+  nextAttemptAt DateTime? @default(now()) @db.Timestamptz(6)
+  deadline DateTime @db.Timestamptz(6)
+  lastError String?
+  deliveredAt DateTime? @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @default(now()) @db.Timestamptz(6)
+  @@unique([eventId, destinationId])
+  @@index([status, nextAttemptAt])
+  @@index([destinationId, createdAt])
+}
+
+model WorkerRuntime {
+  id String @id @db.Uuid
+  hostname String
+  pid Int
+  heartbeatAt DateTime @db.Timestamptz(6)
+  schedulerSucceededAt DateTime? @db.Timestamptz(6)
+  monitoringSchedulerSucceededAt DateTime? @db.Timestamptz(6)
+  startedAt DateTime @default(now()) @db.Timestamptz(6)
+  stoppedAt DateTime? @db.Timestamptz(6)
+  @@index([heartbeatAt])
 }

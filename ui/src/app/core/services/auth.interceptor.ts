@@ -19,7 +19,7 @@ export const authInterceptor: HttpInterceptorFn = (request, next) => {
   return next(outgoing).pipe(catchError((error: unknown) => {
     if (error instanceof HttpErrorResponse && error.status === 401 && !request.url.endsWith('/auth/login') && version === auth.accountVersion()) {
       auth.clear();
-      if (/^\/(admin|profile)(\/|$)/.test(router.url)) void router.navigateByUrl('/');
+      if (/^\/(system|profile)(\/|$)/.test(router.url)) void router.navigateByUrl('/');
     }
     return throwError(() => error);
   }));

@@ -1,0 +1,634 @@
+{
+  "title": "Stakeout production audit remediation",
+  "date": "2026-12-03",
+  "status": "complete",
+  "scope": {
+    "included": [
+      "B01-B15",
+      "G01-G02",
+      "C01-C04",
+      "R01-R05"
+    ],
+    "findings": 26,
+    "baseline": "Current filesystem including existing staged changes",
+    "index": "204 indexed files match audit baseline; no staging changes",
+    "migrations": "One forward atomic migration; applied SQL files unchanged; no automatic resets"
+  },
+  "findings": [
+    {
+      "id": "B01",
+      "category": "bugs",
+      "title": "SSO identity takeover",
+      "status": "implemented_and_validated",
+      "correction": "Issuer/subject identity, verified bootstrap and password-confirmed session-bound linking.",
+      "code": [
+        "server/src/auth/sso.ts",
+        "server/src/auth/routes.ts",
+        "server/src/authorization/assign.ts"
+      ],
+      "regressions": [
+        "server/test/sso.test.ts",
+        "ui/src/app/features/account-ui.spec.ts"
+      ]
+    },
+    {
+      "id": "B02",
+      "category": "bugs",
+      "title": "Destination credential disclosure",
+      "status": "implemented_and_validated",
+      "correction": "Summary endpoint, system-only administration, write-only secrets and server-side duplication.",
+      "code": [
+        "server/src/alerts/routes.ts",
+        "server/src/alerts/config.ts"
+      ],
+      "regressions": [
+        "server/test/alerts.test.ts",
+        "ui/src/app/features/admin/audit-regressions.spec.ts"
+      ]
+    },
+    {
+      "id": "B03",
+      "category": "bugs",
+      "title": "Private screenshot caching",
+      "status": "implemented_and_validated",
+      "correction": "v2 URLs; authorize before conditional responses/redirects; private no-store and public revalidation.",
+      "code": [
+        "server/src/app.ts",
+        "server/src/api/serialization.ts"
+      ],
+      "regressions": [
+        "server/test/screenshots.test.ts"
+      ]
+    },
+    {
+      "id": "B04",
+      "category": "bugs",
+      "title": "SCIM membership revocation",
+      "status": "implemented_and_validated",
+      "correction": "Ordered transactional PATCH; whole and filtered removals, empty replacement and PUT replacement.",
+      "code": [
+        "server/src/scim/directory.ts"
+      ],
+      "regressions": [
+        "server/test/access.test.ts"
+      ]
+    },
+    {
+      "id": "B05",
+      "category": "bugs",
+      "title": "Lost alert deliveries",
+      "status": "implemented_and_validated",
+      "correction": "Transactional outbox, durable per-destination jobs, FIFO, deadline-aware retries and cancellation.",
+      "code": [
+        "server/src/alerts/dispatch.ts",
+        "server/src/server-jobs/queue.ts",
+        "server/src/jobs/checkService.ts"
+      ],
+      "regressions": [
+        "server/test/alert-delivery.test.ts",
+        "server/test/worker-delivery.test.ts",
+        "server/test/alert-adapters.test.ts"
+      ]
+    },
+    {
+      "id": "B06",
+      "category": "bugs",
+      "title": "Built-in role renaming",
+      "status": "implemented_and_validated",
+      "correction": "Seeded immutable IDs identify built-in roles and bootstrap group; deletion forbidden.",
+      "code": [
+        "server/src/authorization/assign.ts",
+        "server/src/authorization/routes.ts"
+      ],
+      "regressions": [
+        "server/test/access.test.ts"
+      ]
+    },
+    {
+      "id": "B07",
+      "category": "bugs",
+      "title": "Reader screenshot renewal",
+      "status": "implemented_and_validated",
+      "correction": "Readability controls screenshot demand, with origin/content-type/rate checks and shared lease.",
+      "code": [
+        "server/src/history/routes.ts"
+      ],
+      "regressions": [
+        "server/test/history-api.test.ts"
+      ]
+    },
+    {
+      "id": "B08",
+      "category": "bugs",
+      "title": "Asynchronous Jobs selectors",
+      "status": "implemented_and_validated",
+      "correction": "Form-bound options reconcile and job type/default payload initialize together.",
+      "code": [
+        "ui/src/app/features/admin/jobs.component.ts",
+        "ui/src/app/features/admin/jobs.component.html"
+      ],
+      "regressions": [
+        "ui/src/app/features/admin/audit-regressions.spec.ts"
+      ]
+    },
+    {
+      "id": "B09",
+      "category": "bugs",
+      "title": "Out-of-order group requests",
+      "status": "implemented_and_validated",
+      "correction": "Cancel/discard obsolete requests and clear selection members before loading.",
+      "code": [
+        "ui/src/app/features/admin/groups.component.ts"
+      ],
+      "regressions": [
+        "ui/src/app/features/admin/audit-regressions.spec.ts"
+      ]
+    },
+    {
+      "id": "B10",
+      "category": "bugs",
+      "title": "Retention jobs never catch up",
+      "status": "implemented_and_validated",
+      "correction": "Fixed reference time, aligned pending checks, separate watermark/deletion counts and prompt completion.",
+      "code": [
+        "server/src/history/recording.ts",
+        "server/src/server-jobs/handlers.ts"
+      ],
+      "regressions": [
+        "server/test/server-jobs.test.ts",
+        "server/test/history-recording.test.ts"
+      ]
+    },
+    {
+      "id": "B11",
+      "category": "bugs",
+      "title": "Future history cutoff",
+      "status": "implemented_and_validated",
+      "correction": "Future cutoffs rejected at direct/scheduled request validation and execution.",
+      "code": [
+        "server/src/server-jobs/payloads.ts",
+        "server/src/history/recording.ts"
+      ],
+      "regressions": [
+        "server/test/server-jobs.test.ts",
+        "server/test/history-recording.test.ts"
+      ]
+    },
+    {
+      "id": "B12",
+      "category": "bugs",
+      "title": "SCIM uniqueness",
+      "status": "implemented_and_validated",
+      "correction": "Case-insensitive username filtering and DB uniqueness; conflicts409; migration preflight never merges identities.",
+      "code": [
+        "server/src/scim/directory.ts",
+        "server/src/scim/errors.ts",
+        "server/src/db/migrate.ts",
+        "server/prisma/migrations/20261204000000_audit_remediation/migration.sql"
+      ],
+      "regressions": [
+        "server/test/access.test.ts",
+        "server/test/database.test.ts"
+      ]
+    },
+    {
+      "id": "B13",
+      "category": "bugs",
+      "title": "Stale protected UI after auth changes",
+      "status": "implemented_and_validated",
+      "correction": "Account generation invalidation, repeatable visible/focus refresh and access-loss clearing.",
+      "code": [
+        "ui/src/app/core/services/auth.service.ts",
+        "ui/src/app/features/dashboard/dashboard.component.ts",
+        "ui/src/app/features/home/home.component.ts",
+        "ui/src/app/features/history/history-panel.component.ts"
+      ],
+      "regressions": [
+        "ui/src/app/core/services/account-services.spec.ts",
+        "ui/src/app/features/dashboard/dashboard-refresh.spec.ts"
+      ]
+    },
+    {
+      "id": "B14",
+      "category": "bugs",
+      "title": "Wrong-incident failure image",
+      "status": "implemented_and_validated",
+      "correction": "Incident IDs fence capture jobs/completions and notification links; obsolete work retains newer demand.",
+      "code": [
+        "server/src/alerts/evaluate.ts",
+        "server/src/alerts/dispatch.ts",
+        "server/src/jobs/checkService.ts",
+        "server/src/jobs/queue.ts"
+      ],
+      "regressions": [
+        "server/test/alerts.test.ts",
+        "server/test/alert-delivery.test.ts"
+      ]
+    },
+    {
+      "id": "B15",
+      "category": "bugs",
+      "title": "False refresh freshness",
+      "status": "implemented_and_validated",
+      "correction": "Separate attempts from successful refresh, preserve stale data visibly and throttle retries.",
+      "code": [
+        "ui/src/app/features/dashboard/dashboard.component.ts"
+      ],
+      "regressions": [
+        "ui/src/app/features/dashboard/dashboard-refresh.spec.ts"
+      ]
+    },
+    {
+      "id": "G01",
+      "category": "functional_gaps",
+      "title": "Screenshot capture and delivery visibility",
+      "status": "implemented_and_validated",
+      "correction": "Successful capture timestamps, unknown/stale labeling, current-incident inspection and delivery administration.",
+      "code": [
+        "server/src/api/serialization.ts",
+        "core/src/administration.ts",
+        "ui/src/app/features/service/service-card.component.html",
+        "ui/src/app/features/admin/alerts.component.html"
+      ],
+      "regressions": [
+        "server/test/alerts.test.ts",
+        "ui/src/app/features/service/service-card.component.spec.ts",
+        "ui/src/app/features/admin/audit-regressions.spec.ts"
+      ]
+    },
+    {
+      "id": "G02",
+      "category": "functional_gaps",
+      "title": "Worker health",
+      "status": "implemented_and_validated",
+      "correction": "Per-instance heartbeats and scheduler progress, overdue observations, minimal readiness, privileged diagnostics and Compose worker health.",
+      "code": [
+        "server/src/system/health.ts",
+        "server/src/worker.ts",
+        "server/src/cli.ts",
+        "docker-compose.full.yml"
+      ],
+      "regressions": [
+        "server/test/health.test.ts",
+        "server/test/worker-delivery.test.ts",
+        "ui/src/app/features/admin/audit-regressions.spec.ts"
+      ]
+    },
+    {
+      "id": "C01",
+      "category": "inconsistencies",
+      "title": "SMTP variable name",
+      "status": "implemented_and_validated",
+      "correction": "Use STAKEOUT_SERVER_SMTP_USERNAME consistently.",
+      "code": [
+        "README.md",
+        "server/.env.example",
+        "server/src/config.ts"
+      ],
+      "regressions": [
+        "server/test/database.test.ts",
+        "server/test/alert-adapters.test.ts"
+      ]
+    },
+    {
+      "id": "C02",
+      "category": "inconsistencies",
+      "title": "Unevaluated assertion marked passed",
+      "status": "implemented_and_validated",
+      "correction": "Explicit protocol assertion outcomes; false for failure, null for unevaluated, true only for all successful.",
+      "code": [
+        "server/src/jobs/checkService.ts",
+        "server/src/history/recording.ts"
+      ],
+      "regressions": [
+        "server/test/alerts.test.ts"
+      ]
+    },
+    {
+      "id": "C03",
+      "category": "inconsistencies",
+      "title": "Timeline selection restoration",
+      "status": "implemented_and_validated",
+      "correction": "Pass card period events and restore validated period/detail pagination from URL.",
+      "code": [
+        "ui/src/app/features/service/service-card.component.ts",
+        "ui/src/app/features/history/history-panel.component.ts"
+      ],
+      "regressions": [
+        "ui/src/app/features/history/history-panel.component.spec.ts",
+        "ui/src/app/features/service/service-card.component.spec.ts"
+      ]
+    },
+    {
+      "id": "C04",
+      "category": "inconsistencies",
+      "title": "SCIM count zero",
+      "status": "implemented_and_validated",
+      "correction": "count=0 reports totals and returns no resources.",
+      "code": [
+        "server/src/scim/directory.ts"
+      ],
+      "regressions": [
+        "server/test/access.test.ts"
+      ]
+    },
+    {
+      "id": "R01",
+      "category": "refactoring",
+      "title": "Retire obsolete compatibility",
+      "status": "implemented_and_validated",
+      "correction": "Strict flat JSON, metadata mutations, image-only byte endpoints; no automatic Rails adoption; applied migration history retained.",
+      "code": [
+        "server/src/app.ts",
+        "server/src/api/errors.ts",
+        "server/src/api/serialization.ts",
+        "server/src/db/migrate.ts"
+      ],
+      "regressions": [
+        "server/test/api.test.ts",
+        "server/test/database.test.ts",
+        "ui/src/app/core/services/api-contracts.spec.ts"
+      ]
+    },
+    {
+      "id": "R02",
+      "category": "refactoring",
+      "title": "Shared administration contracts",
+      "status": "implemented_and_validated",
+      "correction": "Core destination/job/schedule/maintenance/delivery/worker DTOs and supported kinds; authoritative server boundary validation.",
+      "code": [
+        "core/src/administration.ts",
+        "server/src/system/routes.ts",
+        "server/src/system/report.ts",
+        "server/src/alerts/routes.ts"
+      ],
+      "regressions": [
+        "server/test/server-jobs.test.ts",
+        "ui/src/app/core/services/api-contracts.spec.ts"
+      ]
+    },
+    {
+      "id": "R03",
+      "category": "refactoring",
+      "title": "Dashboard/service domain operations",
+      "status": "implemented_and_validated",
+      "correction": "Extract boundary validation, locks and transactional mutation orchestration from app assembly.",
+      "code": [
+        "server/src/dashboards/domain.ts",
+        "server/src/dashboards/operations.ts",
+        "server/src/app.ts"
+      ],
+      "regressions": [
+        "server/test/api.test.ts",
+        "server/test/history-api.test.ts",
+        "server/test/worker.test.ts"
+      ]
+    },
+    {
+      "id": "R04",
+      "category": "refactoring",
+      "title": "Job persistence and leases",
+      "status": "implemented_and_validated",
+      "correction": "Inject maintenance/delivery DB context; share bounded lease polling and cancellation while keeping queues separate.",
+      "code": [
+        "server/src/jobs/lease.ts",
+        "server/src/jobs/executor.ts",
+        "server/src/server-jobs/executor.ts",
+        "server/src/server-jobs/handlers.ts"
+      ],
+      "regressions": [
+        "server/test/lease.test.ts",
+        "server/test/server-jobs.test.ts",
+        "server/test/worker-delivery.test.ts"
+      ]
+    },
+    {
+      "id": "R05",
+      "category": "refactoring",
+      "title": "Bound metadata and streamline CSV",
+      "status": "implemented_and_validated",
+      "correction": "100-row metadata pages, bounded search-ID reads, explicit image omission and CSV-specific snapshot queries without interactive chart/totals work.",
+      "code": [
+        "server/src/dashboards/domain.ts",
+        "server/src/api/serialization.ts",
+        "server/src/history/queries.ts",
+        "server/src/history/routes.ts",
+        "ui/src/app/core/services/service.service.ts"
+      ],
+      "regressions": [
+        "server/test/api.test.ts",
+        "server/test/history-api.test.ts",
+        "ui/src/app/core/services/api-contracts.spec.ts"
+      ]
+    }
+  ],
+  "validation": {
+    "production_build": {
+      "status": "passed",
+      "command": "npm run build"
+    },
+    "server_typecheck": {
+      "status": "passed",
+      "command": "npm run typecheck --workspace=@stakeout/server"
+    },
+    "full_suites": {
+      "status": "passed",
+      "server_command": "npm test --workspace=@stakeout/server",
+      "server_tests": 119,
+      "ui_command": "npm test --workspace=@stakeout/ui -- --watch=false",
+      "ui_tests": 84,
+      "ui_test_files": 12,
+      "failures": 0,
+      "skipped": 0,
+      "final_server_tree_verified": true
+    },
+    "database": {
+      "status": "passed",
+      "engine": "PostgreSQL18, isolated disposable databases",
+      "coverage": [
+        "Fresh concurrent bootstrap",
+        "Current Prisma development schema forward upgrade preserving users, sessions, images, leases and retained history",
+        "Case-conflict preflight leaves accounts and schema unchanged",
+        "Applied ledger/checksum/drift rejection",
+        "Ordered SCIM operations and concurrent administrator protection",
+        "Transaction rollback and stale-worker recovery",
+        "Prisma sibling relation include concurrency warning reproduced and removed; focused trace-deprecation run clean",
+        "Existing active alerts receive incident IDs and fresh capture requests; recovery retains that incident and never attaches unassociated historic images"
+      ]
+    },
+    "delivery": {
+      "status": "passed",
+      "receivers": "Loopback HTTP and SMTP only",
+      "coverage": [
+        "Outbox rollback/commit and retry replay",
+        "Stable webhook event IDs",
+        "Per-service/destination FIFO with independent destinations",
+        "Current configuration and disabling/deleting destinations",
+        "24h expiry and64-attempt backoff bounds",
+        "Lease loss, shutdown/cancellation and SMTP socket closure",
+        "Real15-second attempt timeout while monitoring/checkpoints advance",
+        "Obsolete incident capture cannot replace newer demand",
+        "Terminal job pruning preserves repair evidence until its delivery is terminal"
+      ]
+    },
+    "https": {
+      "status": "passed",
+      "test": "server/test/https.test.ts",
+      "coverage": "Verified local TLS certificate, Secure/HttpOnly/SameSite=None cookies, restoration and logout revocation"
+    },
+    "performance": {
+      "status": "passed",
+      "test": "server/test/history-api.test.ts",
+      "services": 1000,
+      "retained_intervals": 12800,
+      "summary_ms": 53,
+      "all_export_pages_ms": 286,
+      "limits": "Local observed timings, not production SLOs",
+      "assertions": [
+        "Metadata default/max100",
+        "Server search returns only page IDs",
+        "Export one SQL query per page; no generate_series/chart_bucket/dashboard totals",
+        "Concurrent monitoring changes do not change snapshot export membership",
+        "Charts <=240 buckets"
+      ]
+    },
+    "compose": {
+      "status": "passed",
+      "commands": [
+        "docker compose -f docker-compose.development.yml config --quiet",
+        "docker compose -f docker-compose.full.yml config --quiet"
+      ]
+    },
+    "production_images": {
+      "status": "passed",
+      "images": [
+        "stakeout-remediation-server:local",
+        "stakeout-remediation-ui:local"
+      ],
+      "runtime_smoke": {
+        "status": "passed",
+        "checks": [
+          "Fresh11migration bootstrap in image",
+          "API/database health independent of worker",
+          "Instance ID file and CLI health",
+          "Stopped worker503 while API stays200",
+          "nginx syntax/deep SPA fallback",
+          "Escaped runtime UI configuration"
+        ],
+        "disposable_resources_removed": true,
+        "final_tags_retested": true
+      },
+      "image_ids": {
+        "stakeout-remediation-server:local": "sha256:f6b329c57be5ed3d9fbf0a45c1a8d652b3de35b6475a2f5f04237d1b762c8ece",
+        "stakeout-remediation-ui:local": "sha256:24c0e96954d762df73180618ecb7a640a9f141a4c17d5ef95bc3711746744ddb",
+        "postgres:18": "sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328"
+      }
+    },
+    "browser": {
+      "status": "passed",
+      "engine": "Isolated headless Google Chrome via CDP",
+      "checks_passed": 19,
+      "uncaught_exceptions": 0,
+      "coverage": [
+        "anonymous public dashboard and guarded navigation",
+        "public screenshot v2 dialog loads and shows capture metadata",
+        "compact history period persists across URL reload",
+        "anonymous private dashboard hidden",
+        "Viewer reads private dashboard with no editing or administration",
+        "Viewer protected screenshot loads",
+        "kiosk hides navigation and offers exit",
+        "375px mobile layout, collapsed sidebar and usable navigation",
+        "logout clears private dashboard and screenshot state",
+        "Operator editing and destination summaries without administrative access",
+        "Administrator async job type selector selected",
+        "Administrator alert destinations and durable delivery view",
+        "Administrator maintenance and worker health diagnostics",
+        "Administrator profile exposes password-confirmed SSO linking",
+        "no uncaught browser runtime exceptions",
+        "real Authentik browser login and callback",
+        "Operator creates and edits service through flat metadata mutations",
+        "Operator saves monitoring settings through flat dashboard mutation",
+        "real SSO logout revokes session and returns anonymous UI"
+      ],
+      "sso_logout": "passed; temporary43100 redirect removed and original provider allowlist verified",
+      "owned_browser_and_profile_removed": true
+    },
+    "authentik": {
+      "status": "passed",
+      "coverage": [
+        "Real Authentik OIDC browser sign-in",
+        "Password-confirmed local linking through actual IdP identification/password/code exchange",
+        "Wrong password422, same local account fields preserved and session rotated",
+        "Real SCIM client provisioning, PUT activation and group membership lifecycle",
+        "Active SCIM account automatically links by immutable identifier",
+        "Blueprint importer validation/application and five expected mappings",
+        "Temporary IdP provider/application/group/proofusers removed"
+      ],
+      "scim": {
+        "status": "passed",
+        "engine": "Authentik2026.8.7 real SCIM client",
+        "coverage": [
+          "User create with externalId==oid==user.uid",
+          "PUT display changes and activation",
+          "Group creation, membership PATCH, membership read and deletion"
+        ],
+        "blueprint": "Official Importer validation/apply passed with5 expected mappings; stable UUID subjects and immutable managed references"
+      },
+      "temporary_records_and_configuration_restored": true
+    },
+    "dependencies": {
+      "explicit_npm_advisory_query": "skipped as requested",
+      "automatic_check_incident": "The first image build inherited npm ci/prune default advisory requests. This was disclosed immediately; subsequent installs and Dockerfiles use --no-audit.",
+      "remediation": [
+        "Nodemailer10.6.3",
+        "Effect3.22.1 override for Prisma configuration"
+      ],
+      "sources": [
+        "https://github.com/nodemailer/nodemailer/releases/tag/v10.6.3",
+        "https://github.com/nodemailer/nodemailer/security/advisories/GHSA-v53p-9fqp-m79j",
+        "https://github.com/Effect-TS/effect/security/advisories/GHSA-7589-6fvf-x4pw"
+      ],
+      "note": "Cached picomatch GHSA-fc5q-39xc-vjpf was confirmed withdrawn; no change required. This is not a complete fresh external advisory scan."
+    },
+    "limits": [
+      "No fresh explicit npm advisory scan, as requested. The automatic check incident is disclosed under dependencies.",
+      "Local native-architecture images were built and exercised; remote Drone jobs, publishing and other architecture runners were not invoked."
+    ],
+    "workspace": {
+      "indexed_files_compared": 204,
+      "staging_unchanged": true,
+      "applied_migration_files_unchanged": true,
+      "all_evidence_paths_exist": true,
+      "disposable_application_ports_closed": [
+        {
+          "port": 3000,
+          "state": "closed"
+        },
+        {
+          "port": 43100,
+          "state": "closed"
+        },
+        {
+          "port": 43102,
+          "state": "closed"
+        },
+        {
+          "port": 43105,
+          "state": "closed"
+        },
+        {
+          "port": 43106,
+          "state": "closed"
+        }
+      ]
+    }
+  },
+  "deployment_actions": [
+    "Back up the database and apply the forward Prisma migration through API startup; resolve reported SCIM case conflicts explicitly without merging users.",
+    "Deploy API, worker and UI together because flat mutations and paginated service responses are breaking API changes.",
+    "Purge intermediary caches that stored old immutable screenshot URLs; downloaded copies cannot be recalled.",
+    "Recreate old development SSO links if their Authentik subject format changed; issuer+UUID subject identifies login and oid=user.uid matches default SCIM externalId.",
+    "Use STAKEOUT_SERVER_SMTP_USERNAME and configure worker health probing independently of API/database health."
+  ],
+  "remaining": []
+}

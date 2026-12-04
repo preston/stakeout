@@ -52,9 +52,18 @@ test('configuration requires paired bootstrap values and explicit origins', () =
   assert.throws(() => readConfig({ ...base, STAKEOUT_SERVER_BOOTSTRAP_USERNAME: 'admin' }), /together/);
   assert.throws(() => readConfig({ ...base, STAKEOUT_SERVER_CORS_ORIGIN: '*' }));
   assert.equal(readConfig(base).corsOrigin, origin);
+  assert.equal(readConfig(base).sso, null);
+  assert.deepEqual(readConfig(base).scimBearerTokens, []);
+  assert.throws(() => readConfig({ ...base, STAKEOUT_SERVER_SSO_CLIENT_ID: 'stakeout' }), /together/);
+  assert.throws(() => readConfig({ ...base, STAKEOUT_SERVER_SCIM_BEARER_TOKEN: 'short-token' }), /32 characters/);
   assert.equal(readConfig(base).trustProxy, false);
   assert.equal(readConfig({ ...base, STAKEOUT_SERVER_TRUST_PROXY: '1' }).trustProxy, 1);
   assert.equal(readConfig({ ...base, STAKEOUT_SERVER_TRUST_PROXY: 'loopback' }).trustProxy, 'loopback');
+  const sso = { ...base, STAKEOUT_SERVER_SSO_ISSUER_URL: 'https://issuer.example.test', STAKEOUT_SERVER_SSO_CLIENT_ID: 'stakeout',
+    STAKEOUT_SERVER_SSO_CLIENT_SECRET: 'secret', STAKEOUT_SERVER_SSO_REDIRECT_URL: 'https://stakeout.example.test/sso/callback',
+    STAKEOUT_SERVER_SESSION_SECRET: 'session-secret-that-is-at-least-32-characters' };
+  assert.equal(readConfig(sso).sso?.scimIdClaim, 'oid');
+  assert.equal(readConfig({ ...sso, STAKEOUT_SERVER_SSO_SCIM_ID_CLAIM: 'immutable_id' }).sso?.scimIdClaim, 'immutable_id');
 });
 
 test('scrypt hashes are salted, accept Unicode passwords, and reject malformed hashes', async () => {
@@ -123,15 +132,19 @@ test('accounts, cookie sessions, settings, revocation and login protections', { 
       for (const body of [{ themePreferred: 'invalid' }, { developer: 'true' }, { refreshIntervalMs: -1 }, { passwordHash: 'injected' }]) assert.equal((await request('/users/me/settings', 'PATCH', body, admin)).status, 422);
     });
     let member: UserDto;
-    await t.test('every authenticated user can create and manage accounts; duplicate usernames normalize', async () => {
+    await t.test('administrators manage accounts and viewers cannot; duplicate usernames normalize', async () => {
       const created = await request('/admin/users', 'POST', { username: 'Member', displayName: 'Member', password, isActive: true }, admin);
       assert.equal(created.status, 201); member = await created.json() as UserDto;
       assert.equal(member.username, 'member'); assert.equal('passwordHash' in member, false);
+      assert.equal(admin.dto.permissions['stakeout.system.manage'], true);
       const duplicate = await request('/admin/users', 'POST', { username: ' MEMBER ', displayName: 'Duplicate', password }, admin);
       assert.equal(duplicate.status, 422); assert.ok('username' in await duplicate.json());
       const signedIn = await login('member');
       assert.equal(signedIn.dto.preferences.themePreferred, 'automatic');
-      assert.equal((await request('/admin/users', 'GET', undefined, signedIn)).status, 200);
+      assert.equal(signedIn.dto.permissions['stakeout.system.manage'], false);
+      assert.equal(signedIn.dto.permissions['stakeout.profile.manage'], true);
+      assert.equal((await request('/admin/users', 'GET', undefined, signedIn)).status, 403);
+      assert.equal((await request('/dashboards', 'POST', { dashboard: { name: 'Denied' } }, signedIn)).status, 403);
       const renamed = await request(`/admin/users/${member.id}`, 'PATCH', { username: 'renamed', displayName: 'Renamed' }, admin);
       assert.equal(renamed.status, 200); assert.equal((await login('renamed')).dto.user.id, member.id);
     });
@@ -203,7 +216,8 @@ test('bootstrap is concurrent-safe, creates missing accounts and never overwrite
 test('concurrent account removals retain an active administrator', { timeout: 180_000 }, async () => {
   await fixture(async ({ request, login, prisma }) => {
     const admin = await login('admin');
-    await request('/admin/users', 'POST', { username: 'second', displayName: 'Second', password }, admin);
+    const administrator = await prisma.role.findUniqueOrThrow({ where: { name: 'Administrator' } });
+    await request('/admin/users', 'POST', { username: 'second', displayName: 'Second', password, roleIds: [administrator.id] }, admin);
     const second = await login('second');
     const results = await Promise.all([
       request(`/admin/users/${admin.dto.user.id}`, 'DELETE', undefined, admin),

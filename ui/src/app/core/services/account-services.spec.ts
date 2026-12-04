@@ -6,15 +6,15 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { provideRouter, Router, type ActivatedRouteSnapshot, type RouterStateSnapshot, type UrlTree } from '@angular/router';
 import { vi } from 'vitest';
 import { NgToastService } from 'ng-angular-popup';
-import { DEFAULT_PREFERENCES, type SessionDto, type UserPreferences } from '@stakeout/core';
+import { DEFAULT_PREFERENCES, grantedPermissions, STAKEOUT_PRIVILEGE_CODES, type SessionDto, type UserPreferences } from '@stakeout/core';
 import { AuthService, localReturnUrl } from './auth.service';
 import { authInterceptor } from './auth.interceptor';
 import { authenticatedGuard } from './auth.guard';
 import { SettingsService } from './settings.service';
 
 function session(id: string, preferences: Partial<UserPreferences> = {}): SessionDto {
-  return { user: { id, username: id, displayName: id, isActive: true, createdAt: '', updatedAt: '', lastLoginAt: null },
-    preferences: { ...DEFAULT_PREFERENCES, ...preferences }, csrfToken: id, expiresAt: '' };
+  return { user: { id, username: id, displayName: id, isActive: true, createdAt: '', updatedAt: '', lastLoginAt: null, email: null, hasPassword: true, ssoLinked: false, scimManaged: false },
+    preferences: { ...DEFAULT_PREFERENCES, ...preferences }, permissions: grantedPermissions(), privilegeCodes: [...STAKEOUT_PRIVILEGE_CODES], authMethod: 'local', csrfToken: id, expiresAt: '' };
 }
 const microtasks = async () => { await Promise.resolve(); await Promise.resolve(); };
 
@@ -41,6 +41,38 @@ describe('account state and persistence', () => {
     client.get('https://external.example/data').subscribe();
     const external = http.expectOne('https://external.example/data');
     expect(external.request.withCredentials).toBe(false); expect(external.request.headers.has('X-CSRF-Token')).toBe(false); external.flush({});
+  });
+
+  it('refreshes capabilities without resetting unchanged account editing, and clears a revoked session', async () => {
+    auth.acceptSession(session('a'));
+    const settings = TestBed.inject(SettingsService); TestBed.tick(); settings.setEditable(true);
+    const generation = auth.accountVersion();
+    const refresh = auth.refresh();
+    http.expectOne('/auth/session').flush({...session('a'),csrfToken:'rotated-csrf',authMethod:'sso'}); await refresh; TestBed.tick();
+    expect(auth.session()?.csrfToken).toBe('rotated-csrf'); expect(auth.session()?.authMethod).toBe('sso');
+    expect(auth.accountVersion()).toBe(generation); expect(settings.editable()).toBe(true);
+    const revoked = auth.refresh();
+    http.expectOne('/auth/session').flush({}, {status:401,statusText:'Revoked'}); await revoked;
+    expect(auth.isAuthenticated()).toBe(false); expect(settings.editable()).toBe(false);
+  });
+
+  it('clears protected state before leaving for SSO logout', async () => {
+    auth.acceptSession({...session('a'),authMethod:'sso'});
+    const navigate = vi.fn(() => { expect(auth.isAuthenticated()).toBe(false); });
+    vi.stubGlobal('window',{location:{assign:navigate}});
+    try { await auth.logout(); expect(navigate).toHaveBeenCalledWith('/sso/logout'); }
+    finally { vi.unstubAllGlobals(); }
+  });
+
+  it('keeps a valid account after a missing resource and refreshes only while visible', async () => {
+    auth.acceptSession(session('a'));
+    TestBed.inject(HttpClient).get('/dashboards/missing').subscribe({error: () => {}});
+    http.expectOne('/dashboards/missing').flush({}, {status:404,statusText:'Missing'});
+    expect(auth.isAuthenticated()).toBe(true);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    window.dispatchEvent(new Event('focus')); http.expectNone('/auth/session');
+    visibility.mockReturnValue('visible'); window.dispatchEvent(new Event('focus'));
+    http.expectOne('/auth/session').flush(session('a')); await microtasks(); visibility.mockRestore();
   });
 
   it('finishes startup if the session endpoint never responds', async () => {
@@ -157,6 +189,6 @@ describe('account state and persistence', () => {
     http.expectOne('/auth/session').flush({}, { status: 401, statusText: 'Unauthorized' });
     expect(TestBed.inject(Router).serializeUrl(await result as UrlTree)).toBe('/login?returnUrl=%2Fprofile');
     expect(localReturnUrl('//evil.example')).toBe('/'); expect(localReturnUrl('/\\evil')).toBe('/');
-    expect(localReturnUrl('/login?returnUrl=/profile')).toBe('/'); expect(localReturnUrl('/admin/users')).toBe('/admin/users');
+    expect(localReturnUrl('/login?returnUrl=/profile')).toBe('/'); expect(localReturnUrl('/system/users')).toBe('/system/users');
   });
 });

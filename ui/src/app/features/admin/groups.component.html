@@ -1,0 +1,64 @@
+<div class="card"><div class="card-body">
+  <div class="d-flex justify-content-between mb-3 align-items-center">
+    <h2 class="h5 mb-0">Groups</h2>
+    <button id="admin-create-group" class="btn btn-sm btn-primary" (click)="create()" [disabled]="busy()">Create group</button>
+  </div>
+  @if (error()) { <div class="alert alert-danger" role="alert">{{ error() }}</div> }
+  @if (message()) { <div class="alert alert-success" role="status">{{ message() }}</div> }
+  <div class="row g-4">
+    <div class="col-12 col-xl-5">
+      <div class="list-group">
+        @for (group of groups(); track group.id) {
+          <button type="button" class="list-group-item list-group-item-action" [class.active]="selectedId() === group.id" (click)="select(group)" [disabled]="busy()">
+            <div class="d-flex justify-content-between"><strong>{{ group.name }}</strong>
+              @if (group.scimManaged) { <span class="badge text-bg-info">SCIM</span> }
+            </div>
+            <small>{{ group.memberCount }} members</small>
+          </button>
+        } @empty { <p class="text-secondary">No groups yet.</p> }
+      </div>
+    </div>
+    <div class="col-12 col-xl-7">
+      @if (creating() || selected()) {
+        <form (submit)="save($event)">
+          <div class="form-floating mb-3">
+            <input id="group-name" class="form-control" placeholder="Name" [formField]="groupForm.name" />
+            <label for="group-name">Name</label>
+          </div>
+          <div class="form-floating mb-3">
+            <input id="group-description" class="form-control" placeholder="Description" [formField]="groupForm.description" />
+            <label for="group-description">Description</label>
+          </div>
+          <div class="d-flex gap-2">
+            <button class="btn btn-primary" [disabled]="busy() || selected()?.scimManaged">{{ creating() ? 'Create group' : 'Save group' }}</button>
+            @if (selected() && !selected()!.scimManaged) { <button type="button" class="btn btn-outline-danger" (click)="remove()">Delete group</button> }
+          </div>
+        </form>
+        @if (selected(); as group) {
+          <h3 class="h6 mt-4">Members</h3>
+          @if (group.scimManaged) { <p class="text-secondary">Membership is managed by SCIM.</p> }
+          <ul class="list-group mb-3">
+            @for (member of members(); track member.id) {
+              <li class="list-group-item d-flex justify-content-between align-items-center">
+                <span>{{ member.displayName }} <small class="text-secondary">{{ member.username }}</small></span>
+                @if (!group.scimManaged) { <button type="button" class="btn btn-sm btn-outline-danger" (click)="removeMember(member)">Remove</button> }
+              </li>
+            } @empty { <li class="list-group-item text-secondary">No members.</li> }
+          </ul>
+          @if (!group.scimManaged) {
+            <form class="d-flex gap-2" (submit)="addMember($event)">
+              <div class="form-floating flex-grow-1">
+                <select id="group-member" class="form-select" [value]="memberUserId()" (change)="memberUserId.set($any($event.target).value)">
+                  <option value="">Choose a user</option>
+                  @for (user of users(); track user.id) { <option [value]="user.id">{{ user.displayName }} ({{ user.username }})</option> }
+                </select>
+                <label for="group-member">User</label>
+              </div>
+              <button class="btn btn-outline-primary" [disabled]="!memberUserId()">Add</button>
+            </form>
+          }
+        }
+      } @else { <p class="text-secondary">Select a group or create one. Roles are assigned on the Roles page.</p> }
+    </div>
+  </div>
+</div></div>

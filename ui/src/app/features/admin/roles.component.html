@@ -1,0 +1,83 @@
+<div class="card"><div class="card-body">
+  <div class="d-flex justify-content-between mb-3 align-items-center">
+    <h2 class="h5 mb-0">Roles</h2>
+    <button id="admin-create-role" class="btn btn-sm btn-primary" (click)="create()" [disabled]="busy()">Create role</button>
+  </div>
+  <p class="text-secondary">System management grants every other privilege. Stored checkboxes show what is saved on the role.</p>
+  @if (error()) { <div class="alert alert-danger" role="alert">{{ error() }}</div> }
+  @if (message()) { <div class="alert alert-success" role="status">{{ message() }}</div> }
+  <div class="row g-4">
+    <div class="col-12 col-xl-4">
+      <div class="list-group">
+        @for (role of roles(); track role.id) {
+          <button type="button" class="list-group-item list-group-item-action" [class.active]="selectedId() === role.id" (click)="select(role)">
+            <strong>{{ role.name }}</strong>
+            <div><small>{{ role.privileges.length }} privileges</small></div>
+          </button>
+        }
+      </div>
+    </div>
+    <div class="col-12 col-xl-8">
+      @if (creating() || selected()) {
+        <form (submit)="save($event)">
+          <div class="form-floating mb-3">
+            <input id="role-name" class="form-control" placeholder="Name" [formField]="roleForm.name" />
+            <label for="role-name">Name</label>
+          </div>
+          <div class="form-floating mb-3">
+            <input id="role-description" class="form-control" placeholder="Description" [formField]="roleForm.description" />
+            <label for="role-description">Description</label>
+          </div>
+          <fieldset class="mb-3">
+            <legend class="form-label">Privileges</legend>
+            @for (code of privilegeCodes; track code) {
+              <div class="form-check">
+                <input class="form-check-input" type="checkbox" [id]="'role-priv-' + code" [checked]="draft().privileges.includes(code)" (change)="toggle(code, $any($event.target).checked)" />
+                <label class="form-check-label" [for]="'role-priv-' + code">{{ privilegeLabel[code] }}</label>
+              </div>
+            }
+          </fieldset>
+          <div class="d-flex gap-2 mb-4">
+            <button class="btn btn-primary" [disabled]="busy()">{{ creating() ? 'Create role' : 'Save role' }}</button>
+            @if (selected()) { <button type="button" class="btn btn-outline-danger" (click)="remove()">Delete role</button> }
+          </div>
+        </form>
+        @if (selected()) {
+          <h3 class="h6">Assignments</h3>
+          <ul class="list-group mb-3">
+            @for (assignment of selectedAssignments(); track assignment.id) {
+              <li class="list-group-item d-flex justify-content-between align-items-center">
+                <span>{{ assignment.username ? assignment.username : assignment.groupName }} <small class="text-secondary">{{ assignment.userId ? 'User' : 'Group' }}</small></span>
+                <button type="button" class="btn btn-sm btn-outline-danger" (click)="unassign(assignment)">Remove</button>
+              </li>
+            } @empty { <li class="list-group-item text-secondary">Not assigned.</li> }
+          </ul>
+          <form class="row g-2 mb-2" (submit)="assignUser($event)">
+            <div class="col">
+              <div class="form-floating">
+                <select id="role-assign-user" class="form-select" [value]="assignUserId()" (change)="assignUserId.set($any($event.target).value)">
+                  <option value="">Choose a user</option>
+                  @for (user of users(); track user.id) { <option [value]="user.id">{{ user.displayName }}</option> }
+                </select>
+                <label for="role-assign-user">User</label>
+              </div>
+            </div>
+            <div class="col-auto"><button class="btn btn-outline-primary h-100" [disabled]="!assignUserId()">Assign user</button></div>
+          </form>
+          <form class="row g-2" (submit)="assignGroup($event)">
+            <div class="col">
+              <div class="form-floating">
+                <select id="role-assign-group" class="form-select" [value]="assignGroupId()" (change)="assignGroupId.set($any($event.target).value)">
+                  <option value="">Choose a group</option>
+                  @for (group of groups(); track group.id) { <option [value]="group.id">{{ group.name }}</option> }
+                </select>
+                <label for="role-assign-group">Group</label>
+              </div>
+            </div>
+            <div class="col-auto"><button class="btn btn-outline-primary h-100" [disabled]="!assignGroupId()">Assign group</button></div>
+          </form>
+        }
+      } @else { <p class="text-secondary">Select a role to edit its privileges and assignments.</p> }
+    </div>
+  </div>
+</div></div>

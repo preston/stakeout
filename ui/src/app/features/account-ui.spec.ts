@@ -6,14 +6,15 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { provideNgToast } from 'ng-angular-popup';
 import { vi } from 'vitest';
-import { DEFAULT_PREFERENCES, type SessionDto } from '@stakeout/core';
+import { DEFAULT_PREFERENCES, grantedPermissions, STAKEOUT_PRIVILEGE_CODES, type SessionDto } from '@stakeout/core';
 import { AuthService } from '../core/services/auth.service';
 import { ProfileComponent } from './profile/profile.component';
 import { UsersComponent } from './admin/users.component';
 import { LoginComponent } from './auth/login.component';
 import { AppComponent } from '../app.component';
 
-const session: SessionDto = { user: { id: '1', username: 'admin', displayName: 'Admin', isActive: true, lastLoginAt: null, createdAt: '', updatedAt: '' },
+const session: SessionDto = { user: { id: '1', username: 'admin', displayName: 'Admin', isActive: true, lastLoginAt: null, createdAt: '', updatedAt: '', email: null, hasPassword: true, ssoLinked: false, scimManaged: false },
+  permissions: grantedPermissions(), privilegeCodes: [...STAKEOUT_PRIVILEGE_CODES], authMethod: 'local',
   csrfToken: 'csrf', expiresAt: '', preferences: { ...DEFAULT_PREFERENCES, themePreferred: 'dark', refreshIntervalMs: 900000 } };
 const microtasks = async () => { await Promise.resolve(); await Promise.resolve(); };
 
@@ -43,6 +44,7 @@ describe('account screens', () => {
   it('hydrates profile controls and saves numeric refresh preferences to the account', async () => {
     auth.acceptSession(session);
     const fixture = TestBed.createComponent(ProfileComponent); fixture.detectChanges();
+    http.expectOne('/auth/providers').flush({sso: true, local: true});
     const component = fixture.componentInstance;
     expect(component.draft().themePreferred).toBe('dark');
     const refresh = fixture.nativeElement.querySelector('#profile-refresh') as HTMLSelectElement;
@@ -56,9 +58,25 @@ describe('account screens', () => {
     expect(component.message()).toBe('Profile saved.');
   });
 
+  it('requires the current local password to initiate explicit SSO linking and shows conflicts', async () => {
+    auth.acceptSession(session);
+    const fixture = TestBed.createComponent(ProfileComponent); fixture.detectChanges();
+    http.expectOne('/auth/providers').flush({sso:true,local:true}); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#profile-link-sso')).toBeTruthy();
+    fixture.componentInstance.linkPassword.set({currentPassword:'confirmed-local-password'});
+    const linking = fixture.componentInstance.linkSso(new Event('submit'));
+    const request = http.expectOne('/users/me/sso/link');
+    expect(request.request.body).toEqual({currentPassword:'confirmed-local-password'});
+    request.flush({message:'Current password is incorrect.'},{status:422,statusText:'Invalid'}); await linking;
+    expect(fixture.componentInstance.error()).toContain('Current password is incorrect');
+    auth.updateUser({...session.user,ssoLinked:true}); fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('#profile-link-sso')).toBeNull();
+  });
+
   it('does not apply an old profile response or save its preferences to a different account', async () => {
     auth.acceptSession(session);
     const fixture = TestBed.createComponent(ProfileComponent); fixture.detectChanges();
+    http.expectOne('/auth/providers').flush({sso: true, local: true});
     const component = fixture.componentInstance;
     const saving = component.save(new Event('submit'));
     const identity = http.expectOne('/users/me');
@@ -76,6 +94,7 @@ describe('account screens', () => {
   it('does not restore a session from a password response after leaving the profile and signing out', async () => {
     auth.acceptSession(session);
     const fixture = TestBed.createComponent(ProfileComponent); fixture.detectChanges();
+    http.expectOne('/auth/providers').flush({sso: true, local: true});
     const component = fixture.componentInstance;
     component.passwords.set({ currentPassword: 'initial-password-123', password: 'replacement-password-123', confirmation: 'replacement-password-123' });
     const changing = component.changePassword(new Event('submit'));
@@ -123,6 +142,7 @@ describe('account screens', () => {
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: vi.fn() });
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     const fixture = TestBed.createComponent(LoginComponent); fixture.detectChanges();
+    http.expectOne('/auth/providers').flush({ local: true, sso: false });
     const component = fixture.componentInstance;
     component.draft.set({ username: 'admin', password: 'initial-password-123' });
     const signingIn = component.submit(new Event('submit'));
@@ -139,6 +159,7 @@ describe('account screens', () => {
     Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: vi.fn(function (this: HTMLDialogElement) { this.setAttribute('open', ''); }) });
     const navigate = vi.spyOn(TestBed.inject(Router), 'navigateByUrl').mockResolvedValue(true);
     const fixture = TestBed.createComponent(LoginComponent); fixture.detectChanges();
+    http.expectOne('/auth/providers').flush({ local: true, sso: false });
     expect(fixture.nativeElement.querySelector('dialog').open).toBe(true);
     const component = fixture.componentInstance;
     component.draft.set({ username: 'admin', password: 'initial-password-123' });
