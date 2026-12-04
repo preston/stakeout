@@ -642,7 +642,7 @@
     "local_data_tables_unchanged": 15,
     "strict_startup_validation": "passed",
     "regression": "server/test/database.test.ts",
-    "other_deployments": "User confirmed only this local database had applied the audit migration.",
+    "other_deployments": "Production database stakeout_hl7_production on foundry.hl7.org had also applied the pre-repair audit migration (checksum 63ba8ce028c1efb2d78aef9fa3f4b529fa20ec03537fa94dbe920a2e292f0f26). On 2026-12-04 that active ledger checksum was aligned to the pinned SQL and 20261204010000_alert_delivery_and_incident_upgrade was marked applied, because the live schema already included its effects. The worker service command was corrected from leftover Rails Solid Queue args to node dist/worker.js.",
     "validation": {
       "database_tests": 12,
       "alert_and_maintenance_tests": 10,
