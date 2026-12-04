@@ -2,7 +2,7 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { ActivatedRoute, Router, convertToParamMap, provideRouter, withComponentInputBinding } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { BehaviorSubject, of, throwError } from 'rxjs';
+import { BehaviorSubject, firstValueFrom, of, Subject, throwError } from 'rxjs';
 import { vi } from 'vitest';
 import { HttpClient } from '@angular/common/http';
 import { HistoryPanelComponent, durationLabel } from './history-panel.component';
@@ -70,10 +70,64 @@ describe('HistoryPanelComponent', () => {
     parameters.next(convertToParamMap({ view: 'timeline', range: 'custom', from: '2026-09-01T00:00:00Z', to: '2026-09-02T00:00:00Z', detail: 's1', state: 'degraded' }));
     fixture.detectChanges(); await fixture.whenStable();
     const before = component.query();
+    const historyCalls = api.history.mock.calls.length;
+    const serviceCalls = api.service.mock.calls.length;
     fixture.componentRef.setInput('refreshToken', Date.now()); fixture.detectChanges(); await fixture.whenStable();
     expect(component.view()).toBe('timeline'); expect(component.detailId()).toBe('s1');
     expect(component.query().from).toBe(before.from); expect(component.query().to).toBe(before.to);
-    expect(api.service).toHaveBeenCalledWith('d1', 's1', expect.objectContaining({ from: before.from, to: before.to, state: undefined }));
+    expect(api.history.mock.calls.length).toBe(historyCalls + 1);
+    expect(api.service.mock.calls.length).toBe(serviceCalls + 1);
+    expect(api.service).toHaveBeenLastCalledWith('d1', 's1', expect.objectContaining({ from: before.from, to: before.to, state: undefined }));
+  });
+
+  it('keeps history, events, and service detail visible while a refresh is outstanding', async () => {
+    const event = { id: 'event1', service_id: 's1', service_name: 'API', at: history.from, state: 'down' as const, previous_state: 'up' as const, kind: 'disruption', reason: 'timeout', configuration_id: 'c1' };
+    api.events.mockReturnValue(of({ ...history, events: [event] }));
+    component.changeView('events'); component.openService('s1');
+    fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    const settledDetail = await firstValueFrom(api.service.mock.results.at(-1)!.value);
+    const rows: HistoryServiceSummary[][] = [];
+    const ids: string[][] = [];
+    component.rowsChanged.subscribe(batch => rows.push(batch));
+    component.serviceIdsChanged.subscribe(batch => ids.push(batch));
+    const pendingHistory = new Subject<DashboardHistoryResponse>();
+    const pendingEvents = new Subject<{ events: typeof event[] }>();
+    const pendingDetail = new Subject<typeof settledDetail>();
+    api.history.mockReturnValue(pendingHistory.asObservable());
+    api.events.mockReturnValue(pendingEvents.asObservable());
+    api.service.mockReturnValue(pendingDetail.asObservable());
+    const historyCalls = api.history.mock.calls.length;
+    const eventCalls = api.events.mock.calls.length;
+    const serviceCalls = api.service.mock.calls.length;
+    fixture.componentRef.setInput('refreshToken', Date.now());
+    fixture.detectChanges(); fixture.detectChanges();
+    expect(api.history.mock.calls.length).toBe(historyCalls + 1);
+    expect(api.events.mock.calls.length).toBe(eventCalls + 1);
+    expect(api.service.mock.calls.length).toBe(serviceCalls + 1);
+    expect(rows.every(batch => batch.some(row => row.service_id === 's1'))).toBe(true);
+    expect(ids.every(batch => batch.includes('s1'))).toBe(true);
+    expect(fixture.nativeElement.textContent).toContain('50.00%');
+    expect(fixture.nativeElement.textContent).toContain('timeout');
+    expect(fixture.nativeElement.textContent).toContain('Monitoring began');
+    expect(fixture.nativeElement.textContent).not.toContain('Loading availability history');
+    expect(fixture.nativeElement.textContent).not.toContain('Loading events');
+    expect(fixture.nativeElement.textContent).not.toContain('Loading service history');
+    pendingHistory.next(history); pendingHistory.complete();
+    pendingEvents.next({ ...history, events: [event] }); pendingEvents.complete();
+    pendingDetail.next(settledDetail); pendingDetail.complete();
+    await fixture.whenStable(); fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('50.00%');
+  });
+
+  it('advances a sliding history window when refresh runs outside a custom range', async () => {
+    expect(component.range()).not.toBe('custom');
+    const before = component.rangeEnd();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(before + 5000);
+    fixture.componentRef.setInput('refreshToken', before + 5000);
+    fixture.detectChanges(); await fixture.whenStable();
+    expect(component.rangeEnd()).toBe(before + 5000);
+    expect(Date.parse(component.query().to ?? '')).toBe(before + 5000);
+    now.mockRestore();
   });
 
   it('searches for service choices remotely instead of requiring all dashboard metadata', async () => {

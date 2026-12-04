@@ -8,11 +8,17 @@
     <div id="nav-content" class="collapse navbar-collapse" [class.show]="navExpanded()">
       <ul class="navbar-nav me-auto">
         <li class="nav-item"><a id="nav-dashboards" class="nav-link" routerLink="/" (click)="navExpanded.set(false)">Dashboards</a></li>
-        @if (canAdminister()) {
-          <li class="nav-item"><a id="nav-administration" class="nav-link" routerLink="/system" routerLinkActive="active" (click)="navExpanded.set(false)">Administration</a></li>
-        }
       </ul>
       <div class="d-flex align-items-center gap-3">
+        <div class="dropdown">
+          <button id="nav-help" type="button" class="btn btn-outline-secondary dropdown-toggle" [attr.aria-expanded]="helpMenu()" (click)="toggleHelp()">Help</button>
+          @if (helpMenu()) {
+            <ul class="dropdown-menu dropdown-menu-end show">
+              <li><a id="nav-help-feedback" class="dropdown-item" [href]="feedbackUrl" target="_blank" rel="noopener noreferrer" (click)="helpMenu.set(false); navExpanded.set(false)">Feedback</a></li>
+              <li><a id="nav-help-documentation" class="dropdown-item" [href]="documentationUrl" target="_blank" rel="noopener noreferrer" (click)="helpMenu.set(false); navExpanded.set(false)">Documentation</a></li>
+            </ul>
+          }
+        </div>
         @if (auth.isAuthenticated()) {
           @if (dashboardRoute() && canEditDashboards()) {
             <div class="btn-group" role="group" aria-label="Dashboard mode">
@@ -22,8 +28,11 @@
               <label class="btn btn-outline-secondary" for="nav-edit">Edit</label>
             </div>
           }
+          @if (canAdminister()) {
+            <a id="nav-administration" class="nav-link" routerLink="/system" routerLinkActive="active" (click)="navExpanded.set(false)">Administration</a>
+          }
           <div class="dropdown">
-            <button id="nav-account" class="btn btn-outline-secondary dropdown-toggle" [attr.aria-expanded]="accountMenu()" (click)="accountMenu.set(!accountMenu())">{{ auth.session()?.user?.displayName }}</button>
+            <button id="nav-account" class="btn btn-outline-secondary dropdown-toggle" [attr.aria-expanded]="accountMenu()" (click)="toggleAccount()">{{ auth.session()?.user?.displayName }}</button>
             @if (accountMenu()) {
               <ul class="dropdown-menu dropdown-menu-end show">
                 @if (canManageProfile()) {

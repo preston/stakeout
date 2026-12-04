@@ -22,7 +22,10 @@ export class AppComponent {
   protected readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   readonly accountMenu = signal(false);
+  readonly helpMenu = signal(false);
   readonly navExpanded = signal(false);
+  readonly feedbackUrl = 'https://github.com/preston/stakeout/issues';
+  readonly documentationUrl = 'https://github.com/preston/stakeout/wiki';
   readonly logoutError = signal('');
   readonly title = (window as unknown as { STAKEOUT_UI_TITLE?: string }).STAKEOUT_UI_TITLE ?? 'Stakeout';
   readonly currentUrl = toSignal(this.router.events.pipe(filter(e => e instanceof NavigationEnd), map(e => e.urlAfterRedirects)), { initialValue: this.router.url });
@@ -54,6 +57,16 @@ export class AppComponent {
     const url = this.router.parseUrl(this.router.url);
     delete url.queryParams['kiosk'];
     void this.router.navigateByUrl(url);
+  }
+
+  toggleHelp(): void {
+    this.helpMenu.update(open => !open);
+    if (this.helpMenu()) this.accountMenu.set(false);
+  }
+
+  toggleAccount(): void {
+    this.accountMenu.update(open => !open);
+    if (this.accountMenu()) this.helpMenu.set(false);
   }
 
   async logout(): Promise<void> {

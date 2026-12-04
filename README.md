@@ -2,6 +2,8 @@
 
 Stakeout monitors HTTP/HTTPS services and shows status, history, response times, and screenshots on shared dashboards. Public dashboards are visible without an account; private dashboards and editing require a signed-in account.
 
+User documentation lives on the [wiki](https://github.com/preston/stakeout/wiki). The pages in `doc/wiki/` are the source; `npm run publish-wiki` copies them to GitHub.
+
 ![Dashboard](doc/dashboard.png)
 
 ![Administration](doc/administration.png)
@@ -55,6 +57,9 @@ docker compose -f docker-compose.full.yml up -d --build --wait
 | `npm run db:catalogs` | Refresh migration catalogs (commit with the SQL) |
 | `npm run db:seed` | Example dashboards/services |
 | `npm run verify:worker` | Check worker heartbeat, scheduler progress and observation freshness |
+| `npm run capture-screenshots` | Capture 1600×1600 wiki screenshots into gitignored `private/screenshots/` |
+| `npm run promote-wiki-screenshots` | Copy those PNGs into `doc/wiki/images/` |
+| `npm run publish-wiki` | Sync `doc/wiki/` to the GitHub wiki |
 | `docker compose -f docker-compose.development.yml up -d --wait` / `down` | Dev Postgres, Browserless, and Authentik |
 | `docker compose -f docker-compose.full.yml up -d --build --wait` / `down` | Full local stack |
 

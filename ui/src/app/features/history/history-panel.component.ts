@@ -4,7 +4,7 @@ import { HttpClient } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { rxResource, takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { catchError, of } from 'rxjs';
+import { catchError, of, tap } from 'rxjs';
 import type { AvailabilityState, DashboardHistoryResponse, DashboardEventsResponse, HistoryBucket, HistoryEvent, HistoryQuery, HistoryServiceSummary, ServiceHistoryResponse } from '../../core/models/history.model';
 import { HistoryService } from '../../core/services/history.service';
 import { DashboardService } from '../../core/services/dashboard.service';
@@ -89,6 +89,12 @@ export class HistoryPanelComponent {
   readonly historyError = signal(false);
   readonly eventsError = signal(false);
   readonly detailError = signal(false);
+  private readonly historySource = signal<{ dashboardId: string; account: number } | undefined>(undefined);
+  private readonly eventsSource = signal<{ dashboardId: string; account: number } | undefined>(undefined);
+  private readonly detailSource = signal<{ dashboardId: string; account: number; serviceId: string } | undefined>(undefined);
+  private readonly lastSuccessfulHistory = signal<{ dashboardId: string; account: number; data: DashboardHistoryResponse } | undefined>(undefined);
+  private readonly lastSuccessfulEvents = signal<{ dashboardId: string; account: number; data: DashboardEventsResponse } | undefined>(undefined);
+  private readonly lastSuccessfulDetail = signal<{ dashboardId: string; account: number; serviceId: string; data: ServiceHistoryResponse } | undefined>(undefined);
   readonly saving = signal(false);
   readonly settingsMessage = signal('');
   readonly draft = signal(new Dashboard());
@@ -111,35 +117,54 @@ export class HistoryPanelComponent {
       page: this.page(), limit: 100, sort: this.sort(), order: this.order() };
   });
   readonly history = rxResource({
-    params: () => this.rangeError() ? undefined : { id: this.dashboard().id, query: this.query(), refresh: this.refreshToken(), account: this.auth.accountVersion() },
+    params: () => this.rangeError() ? undefined : { id: this.dashboard().id, query: this.query(), account: this.auth.accountVersion() },
     stream: ({ params }) => {
       this.historyError.set(false);
-      return this.historyService.history(params.id, params.query).pipe(catchError(() => { this.historyError.set(true); return of(undefined); }));
+      return this.historyService.history(params.id, params.query).pipe(
+        tap(data => this.rememberHistory(params.id, params.account, data)),
+        catchError(() => { this.historyError.set(true); return of(undefined); }),
+      );
     }, defaultValue: undefined as DashboardHistoryResponse | undefined,
   });
   readonly events = rxResource({
-    params: () => this.view() === 'events' && !this.rangeError() ? { id: this.dashboard().id, query: this.query(), refresh: this.refreshToken(), account: this.auth.accountVersion() } : undefined,
+    params: () => this.view() === 'events' && !this.rangeError() ? { id: this.dashboard().id, query: this.query(), account: this.auth.accountVersion() } : undefined,
     stream: ({ params }) => {
       this.eventsError.set(false);
-      return this.historyService.events(params.id, params.query).pipe(catchError(() => { this.eventsError.set(true); return of(undefined); }));
+      return this.historyService.events(params.id, params.query).pipe(
+        tap(data => this.rememberEvents(params.id, params.account, data)),
+        catchError(() => { this.eventsError.set(true); return of(undefined); }),
+      );
     }, defaultValue: undefined as DashboardEventsResponse | undefined,
   });
   readonly detail = rxResource({
-    params: () => this.detailId() && !this.rangeError() ? { id: this.dashboard().id, serviceId: this.detailId()!, query: { ...this.query(), ...(this.selectedPeriod() ? { from: this.selectedPeriod()!.from, to: this.selectedPeriod()!.to } : {}), page: this.detailPage(), outage_page: this.detailOutagePage(), event_id: this.eventId() ?? undefined, state: undefined }, refresh: this.refreshToken(), account: this.auth.accountVersion() } : undefined,
+    params: () => this.detailId() && !this.rangeError() ? { id: this.dashboard().id, serviceId: this.detailId()!, query: { ...this.query(), ...(this.selectedPeriod() ? { from: this.selectedPeriod()!.from, to: this.selectedPeriod()!.to } : {}), page: this.detailPage(), outage_page: this.detailOutagePage(), event_id: this.eventId() ?? undefined, state: undefined }, account: this.auth.accountVersion() } : undefined,
     stream: ({ params }) => {
       this.detailError.set(false);
-      return this.historyService.service(params.id, params.serviceId, params.query).pipe(catchError(() => { this.detailError.set(true); return of(undefined); }));
+      return this.historyService.service(params.id, params.serviceId, params.query).pipe(
+        tap(data => this.rememberDetail(params.id, params.account, params.serviceId, data)),
+        catchError(() => { this.detailError.set(true); return of(undefined); }),
+      );
     }, defaultValue: undefined as ServiceHistoryResponse | undefined,
   });
-  readonly pagination = computed(() => this.view() === 'events' ? this.events.value()?.pagination : this.history.value()?.pagination);
+  readonly displayedHistory = computed(() => this.stableValue(this.history.value(), this.historySource(), this.lastSuccessfulHistory()));
+  readonly displayedEvents = computed(() => this.stableValue(this.events.value(), this.eventsSource(), this.lastSuccessfulEvents()));
+  readonly displayedDetail = computed(() => {
+    const serviceId = this.detailId();
+    const source = this.detailSource();
+    const live = source?.dashboardId === this.dashboard().id && source.account === this.auth.accountVersion() && source.serviceId === serviceId ? this.detail.value() : undefined;
+    if (live) return live;
+    const previous = this.lastSuccessfulDetail();
+    return previous?.dashboardId === this.dashboard().id && previous.account === this.auth.accountVersion() && previous.serviceId === serviceId ? previous.data : undefined;
+  });
+  readonly pagination = computed(() => this.view() === 'events' ? this.displayedEvents()?.pagination : this.displayedHistory()?.pagination);
   readonly historyStale = computed(() => {
-    const generated = this.history.value()?.generated_at;
+    const generated = this.displayedHistory()?.generated_at;
     return !!generated && this.clock.now() - Date.parse(generated) > (this.dashboard().check_interval_seconds ?? 60) * 3000;
   });
   readonly counts = computed(() => {
-    const currentCounts = !this.historyStale() ? this.history.value()?.current_counts : undefined;
+    const currentCounts = !this.historyStale() ? this.displayedHistory()?.current_counts : undefined;
     if (currentCounts) return Object.entries(currentCounts).filter(([, count]) => count > 0).map(([state, count]) => ({ state, count }));
-    const rows = this.history.value()?.services ?? [];
+    const rows = this.displayedHistory()?.services ?? [];
     const counts: Record<string, number> = {};
     for (const service of this.filteredServices()) {
       const row = rows.find(item => item.service_id === service.id);
@@ -151,13 +176,13 @@ export class HistoryPanelComponent {
   readonly filteredServices = computed(() => this.services().filter(service =>
     (!this.serviceFilter() || this.serviceFilter().split(',').includes(service.id)) &&
     (!this.stateFilter() || this.currentState(service) === this.stateFilter())));
-  readonly activeEvent = computed(() => this.eventId() ? this.detail.value()?.selected_event : null);
+  readonly activeEvent = computed(() => this.eventId() ? this.displayedDetail()?.selected_event : null);
   readonly exportUrl = computed(() => this.historyService.exportUrl(this.dashboard().id, this.query(), this.view() === 'events' ? 'events' : 'services'));
   readonly chart = computed(() => {
-    const buckets = this.detail.value()?.performance_buckets ?? [];
+    const buckets = this.displayedDetail()?.performance_buckets ?? [];
     const max = Math.max(1, ...buckets.flatMap(bucket => [bucket.http.max_ms ?? 0, bucket.https.max_ms ?? 0]));
-    const from = Date.parse(this.detail.value()?.from ?? '') || 0;
-    const duration = Math.max(1, (Date.parse(this.detail.value()?.to ?? '') || 0) - from);
+    const from = Date.parse(this.displayedDetail()?.from ?? '') || 0;
+    const duration = Math.max(1, (Date.parse(this.displayedDetail()?.to ?? '') || 0) - from);
     const points = (protocol: 'http' | 'https', metric: 'average_ms' | 'min_ms' | 'max_ms') => {
       const segments: string[] = []; let segment: string[] = []; let previousEnd: number | null = null;
       const flush = () => { if (segment.length) segments.push(segment.join(' ')); segment = []; };
@@ -209,8 +234,17 @@ export class HistoryPanelComponent {
       }
     });
     effect(() => this.viewChanged.emit(this.view()));
-    effect(() => this.rowsChanged.emit(this.history.value()?.services ?? []));
-    effect(() => this.serviceIdsChanged.emit(this.history.value()?.services.map(service => service.service_id) ?? this.filteredServices().slice(0, 100).map(service => service.id)));
+    effect(() => {
+      const rows = this.displayedHistory()?.services;
+      if (!rows) { if (this.history.isLoading()) return; this.rowsChanged.emit([]); return; }
+      this.rowsChanged.emit(rows);
+    });
+    effect(() => {
+      const rows = this.displayedHistory()?.services;
+      if (rows) { this.serviceIdsChanged.emit(rows.map(service => service.service_id)); return; }
+      if (this.history.isLoading()) return;
+      this.serviceIdsChanged.emit(this.filteredServices().slice(0, 100).map(service => service.id));
+    });
     effect(() => { const dashboard = this.dashboard(); untracked(() => this.draft.set({ ...new Dashboard(), ...dashboard })); });
     effect(() => {
       if (!this.editable() || this.destinationsLoaded) return;
@@ -219,7 +253,35 @@ export class HistoryPanelComponent {
         next: rows => this.destinations.set(rows), error: () => { this.destinationsLoaded = false; this.destinations.set([]); },
       }));
     });
-    effect(() => { this.refreshToken(); untracked(() => { if (this.range() !== 'custom') this.rangeEnd.set(Date.now()); }); });
+    effect(() => {
+      const id = this.dashboard().id; const account = this.auth.accountVersion();
+      untracked(() => this.forgetForeign(id, account));
+    });
+    effect(() => { this.refreshToken(); untracked(() => { if (this.range() !== 'custom') this.rangeEnd.set(Date.now()); this.retry(); }); });
+  }
+
+  private stableValue<T>(live: T | undefined, source: { dashboardId: string; account: number } | undefined, previous: { dashboardId: string; account: number; data: T } | undefined): T | undefined {
+    const id = this.dashboard().id; const account = this.auth.accountVersion();
+    if (live && source?.dashboardId === id && source.account === account) return live;
+    return previous?.dashboardId === id && previous.account === account ? previous.data : undefined;
+  }
+  private rememberHistory(id: string, account: number, data: DashboardHistoryResponse): void {
+    if (account !== this.auth.accountVersion() || id !== this.dashboard().id) return;
+    const key = { dashboardId: id, account }; this.historySource.set(key); this.lastSuccessfulHistory.set({ ...key, data });
+  }
+  private rememberEvents(id: string, account: number, data: DashboardEventsResponse): void {
+    if (account !== this.auth.accountVersion() || id !== this.dashboard().id) return;
+    const key = { dashboardId: id, account }; this.eventsSource.set(key); this.lastSuccessfulEvents.set({ ...key, data });
+  }
+  private rememberDetail(id: string, account: number, serviceId: string, data: ServiceHistoryResponse): void {
+    if (account !== this.auth.accountVersion() || id !== this.dashboard().id || serviceId !== this.detailId()) return;
+    const key = { dashboardId: id, account, serviceId }; this.detailSource.set(key); this.lastSuccessfulDetail.set({ ...key, data });
+  }
+  private forgetForeign(id: string, account: number): void {
+    for (const slot of [this.historySource, this.eventsSource, this.detailSource, this.lastSuccessfulHistory, this.lastSuccessfulEvents, this.lastSuccessfulDetail]) {
+      const cached = slot();
+      if (cached && (cached.dashboardId !== id || cached.account !== account)) slot.set(undefined);
+    }
   }
 
   currentState(service: MonitoredService): string {

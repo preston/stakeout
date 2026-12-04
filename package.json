@@ -26,9 +26,15 @@
     "check:5-minutes": "npm run check:5-minutes --workspace=@stakeout/server",
     "verify:chrome": "npm run verify:chrome --workspace=@stakeout/server",
     "verify:queue": "npm run verify:queue --workspace=@stakeout/server",
-    "verify:worker": "npm run verify:worker --workspace=@stakeout/server"
+    "verify:worker": "npm run verify:worker --workspace=@stakeout/server",
+    "capture-screenshots": "node scripts/capture-screenshots.mjs",
+    "promote-wiki-screenshots": "node scripts/promote-wiki-screenshots.mjs",
+    "publish-wiki": "node scripts/publish-wiki.mjs"
   },
   "overrides": {
     "effect": "3.22.1"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
   }
 }

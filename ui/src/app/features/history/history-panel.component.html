@@ -27,9 +27,9 @@
   </div>
   @if (rangeError()) { <p class="alert alert-warning" role="alert">{{ rangeError() }}</p> }
   @if (dashboard().monitoring_enabled === false) { <p class="alert alert-secondary">Availability monitoring is paused.</p> }
-  @if (historyStale()) { <p class="alert alert-secondary small" role="status">This history snapshot was last refreshed {{ history.value()?.generated_at | date:'medium' }}. Refresh to see recent observations. <button type="button" class="btn btn-sm btn-outline-secondary" (click)="retry()">Refresh history</button></p> }
+  @if (historyStale()) { <p class="alert alert-secondary small" role="status">This history snapshot was last refreshed {{ displayedHistory()?.generated_at | date:'medium' }}. Refresh to see recent observations. <button type="button" class="btn btn-sm btn-outline-secondary" (click)="retry()">Refresh history</button></p> }
   @if (historyError() || eventsError()) { <p class="alert alert-warning" role="alert">Could not load availability history. <button type="button" class="btn btn-sm btn-outline-secondary" (click)="retry()">Retry</button></p> }
-  @if (history.value(); as data) {
+  @if (displayedHistory(); as data) {
     <div class="summary-grid" aria-label="Availability summary">
       <div><span class="metric">{{ data.summary.uptime_percent === null ? '—' : (data.summary.uptime_percent | number:'1.2-2') + '%' }}</span><span>Uptime</span></div>
       <div><span class="metric">{{ data.summary.coverage_percent === null ? '—' : (data.summary.coverage_percent | number:'1.1-1') + '%' }}</span><span>Observed coverage</span></div>
@@ -71,17 +71,17 @@
         } @empty { <tr><td colspan="8">No services match these filters.</td></tr> }</tbody>
       </table></div>
     }
-    @if (view() === 'overview' && data.services.length === 0 && !history.isLoading()) { <p class="empty-state text-body-secondary p-3">No history yet. Monitoring will record availability from the first accepted check.</p> }
+    @if (view() === 'overview' && data.services.length === 0) { <p class="empty-state text-body-secondary p-3">No history yet. Monitoring will record availability from the first accepted check.</p> }
   } @else if (history.isLoading()) { <p class="text-body-secondary" role="status">Loading availability history…</p> }
   @if (view() === 'events') {
     <ol class="events-list">
-      @for (event of events.value()?.events ?? []; track event.id) {
+      @for (event of displayedEvents()?.events ?? []; track event.id) {
         <li [class.selected]="event.id === eventId()"><button type="button" (click)="openEvent(event)">
           <time>{{ event.at | date:'medium' }}</time><strong>{{ event.service_name }}</strong>
           <span [class]="'status-pill status-' + event.state">{{ event.previous_state ? event.previous_state + ' → ' : '' }}{{ event.state }}</span>
           <span>{{ event.kind.replaceAll('_', ' ') }}@if (event.reason) { · {{ event.reason }} }</span>
         </button></li>
-      } @empty { <li class="empty-state text-body-secondary p-3">{{ events.isLoading() ? 'Loading events…' : 'No events in this period.' }}</li> }
+      } @empty { <li class="empty-state text-body-secondary p-3">{{ events.isLoading() && !displayedEvents() ? 'Loading events…' : 'No events in this period.' }}</li> }
     </ol>
   }
   @if (pagination(); as pagination) {
@@ -97,7 +97,7 @@
     <section #detailPane tabindex="-1" class="service-detail shadow-sm" aria-label="Service history detail" (keydown.escape)="closeDetail()">
       <button type="button" class="btn btn-sm btn-outline-secondary float-end" (click)="closeDetail()">Close details</button>
       @if (detailError()) { <p role="alert">Could not load this service's history. <button type="button" class="btn btn-sm btn-outline-secondary" (click)="retry()">Retry</button></p> }
-      @if (detail.value(); as service) {
+      @if (displayedDetail(); as service) {
         <h2 class="h5">{{ service.name }}</h2><p>{{ service.host }} <span [class]="'status-pill status-' + service.current_state">{{ service.current_state }}</span></p>
         @if (activeEvent(); as event) { <p class="alert alert-secondary">Selected event: {{ event.at | date:'medium' }} · {{ event.kind.replaceAll('_', ' ') }} · {{ event.reason }} <button type="button" class="btn btn-sm btn-outline-secondary" (click)="clearEventSelection()">Show all observations</button></p> }
         @else if (eventId()) { <p class="alert alert-warning" role="status">The selected event is not available in this period. It may have been removed by retention. <button type="button" class="btn btn-sm btn-outline-secondary" (click)="clearEventSelection()">Show all observations</button></p> }
