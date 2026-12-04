@@ -23,6 +23,10 @@ services:
       POSTGRES_USER: stakeout
       POSTGRES_PASSWORD: password
       POSTGRES_DB: postgres
+trigger:
+  ref:
+    - refs/heads/master
+    - refs/tags/**
 ---
 kind: pipeline
 type: docker
@@ -48,6 +52,10 @@ services:
       POSTGRES_USER: stakeout
       POSTGRES_PASSWORD: password
       POSTGRES_DB: postgres
+trigger:
+  ref:
+    - refs/heads/master
+    - refs/tags/**
 ---
 kind: pipeline
 type: docker
@@ -58,21 +66,40 @@ platform:
   os: linux
   arch: amd64
 steps:
-  - name: publish
+  - name: publish-latest
     image: plugins/docker
     settings:
       context: .
       dockerfile: ui/Dockerfile
       repo: p3000/stakeout-ui
       tags:
-        - ${DRONE_COMMIT_SHA}-linux-amd64
+        - latest-linux-amd64
       username:
         from_secret: docker_username
       password:
         from_secret: docker_password
+    when:
+      ref:
+        - refs/heads/master
+  - name: publish-tag
+    image: plugins/docker
+    settings:
+      context: .
+      dockerfile: ui/Dockerfile
+      repo: p3000/stakeout-ui
+      tags:
+        - ${DRONE_TAG}-linux-amd64
+      username:
+        from_secret: docker_username
+      password:
+        from_secret: docker_password
+    when:
+      event:
+        - tag
 trigger:
-  event:
-    - push
+  ref:
+    - refs/heads/master
+    - refs/tags/**
 ---
 kind: pipeline
 type: docker
@@ -83,21 +110,40 @@ platform:
   os: linux
   arch: arm64
 steps:
-  - name: publish
+  - name: publish-latest
     image: plugins/docker
     settings:
       context: .
       dockerfile: ui/Dockerfile
       repo: p3000/stakeout-ui
       tags:
-        - ${DRONE_COMMIT_SHA}-linux-arm64
+        - latest-linux-arm64
       username:
         from_secret: docker_username
       password:
         from_secret: docker_password
+    when:
+      ref:
+        - refs/heads/master
+  - name: publish-tag
+    image: plugins/docker
+    settings:
+      context: .
+      dockerfile: ui/Dockerfile
+      repo: p3000/stakeout-ui
+      tags:
+        - ${DRONE_TAG}-linux-arm64
+      username:
+        from_secret: docker_username
+      password:
+        from_secret: docker_password
+    when:
+      event:
+        - tag
 trigger:
-  event:
-    - push
+  ref:
+    - refs/heads/master
+    - refs/tags/**
 ---
 kind: pipeline
 type: docker
@@ -106,7 +152,7 @@ depends_on:
   - ui-amd64
   - ui-arm64
 steps:
-  - name: publish
+  - name: publish-latest
     image: plugins/manifest
     settings:
       username:
@@ -114,15 +160,32 @@ steps:
       password:
         from_secret: docker_password
       target: p3000/stakeout-ui:latest
-      template: p3000/stakeout-ui:${DRONE_COMMIT_SHA}-OS-ARCH
+      template: p3000/stakeout-ui:latest-OS-ARCH
       platforms:
         - linux/amd64
         - linux/arm64
+    when:
+      ref:
+        - refs/heads/master
+  - name: publish-tag
+    image: plugins/manifest
+    settings:
+      username:
+        from_secret: docker_username
+      password:
+        from_secret: docker_password
+      target: p3000/stakeout-ui:${DRONE_TAG}
+      template: p3000/stakeout-ui:${DRONE_TAG}-OS-ARCH
+      platforms:
+        - linux/amd64
+        - linux/arm64
+    when:
+      event:
+        - tag
 trigger:
-  branch:
-    - master
-  event:
-    - push
+  ref:
+    - refs/heads/master
+    - refs/tags/**
   status:
     - success
 ---
@@ -135,21 +198,40 @@ platform:
   os: linux
   arch: amd64
 steps:
-  - name: publish
+  - name: publish-latest
     image: plugins/docker
     settings:
       context: .
       dockerfile: server/Dockerfile
       repo: p3000/stakeout-server
       tags:
-        - ${DRONE_COMMIT_SHA}-linux-amd64
+        - latest-linux-amd64
       username:
         from_secret: docker_username
       password:
         from_secret: docker_password
+    when:
+      ref:
+        - refs/heads/master
+  - name: publish-tag
+    image: plugins/docker
+    settings:
+      context: .
+      dockerfile: server/Dockerfile
+      repo: p3000/stakeout-server
+      tags:
+        - ${DRONE_TAG}-linux-amd64
+      username:
+        from_secret: docker_username
+      password:
+        from_secret: docker_password
+    when:
+      event:
+        - tag
 trigger:
-  event:
-    - push
+  ref:
+    - refs/heads/master
+    - refs/tags/**
 ---
 kind: pipeline
 type: docker
@@ -160,21 +242,40 @@ platform:
   os: linux
   arch: arm64
 steps:
-  - name: publish
+  - name: publish-latest
     image: plugins/docker
     settings:
       context: .
       dockerfile: server/Dockerfile
       repo: p3000/stakeout-server
       tags:
-        - ${DRONE_COMMIT_SHA}-linux-arm64
+        - latest-linux-arm64
       username:
         from_secret: docker_username
       password:
         from_secret: docker_password
+    when:
+      ref:
+        - refs/heads/master
+  - name: publish-tag
+    image: plugins/docker
+    settings:
+      context: .
+      dockerfile: server/Dockerfile
+      repo: p3000/stakeout-server
+      tags:
+        - ${DRONE_TAG}-linux-arm64
+      username:
+        from_secret: docker_username
+      password:
+        from_secret: docker_password
+    when:
+      event:
+        - tag
 trigger:
-  event:
-    - push
+  ref:
+    - refs/heads/master
+    - refs/tags/**
 ---
 kind: pipeline
 type: docker
@@ -183,7 +284,7 @@ depends_on:
   - server-amd64
   - server-arm64
 steps:
-  - name: publish
+  - name: publish-latest
     image: plugins/manifest
     settings:
       username:
@@ -191,14 +292,31 @@ steps:
       password:
         from_secret: docker_password
       target: p3000/stakeout-server:latest
-      template: p3000/stakeout-server:${DRONE_COMMIT_SHA}-OS-ARCH
+      template: p3000/stakeout-server:latest-OS-ARCH
       platforms:
         - linux/amd64
         - linux/arm64
+    when:
+      ref:
+        - refs/heads/master
+  - name: publish-tag
+    image: plugins/manifest
+    settings:
+      username:
+        from_secret: docker_username
+      password:
+        from_secret: docker_password
+      target: p3000/stakeout-server:${DRONE_TAG}
+      template: p3000/stakeout-server:${DRONE_TAG}-OS-ARCH
+      platforms:
+        - linux/amd64
+        - linux/arm64
+    when:
+      event:
+        - tag
 trigger:
-  branch:
-    - master
-  event:
-    - push
+  ref:
+    - refs/heads/master
+    - refs/tags/**
   status:
     - success
