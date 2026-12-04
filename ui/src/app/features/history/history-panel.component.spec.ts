@@ -119,6 +119,36 @@ describe('HistoryPanelComponent', () => {
     expect(fixture.nativeElement.textContent).toContain('50.00%');
   });
 
+  it('replaces a changed history query instead of keeping the previous snapshot', async () => {
+    const pending = new Subject<DashboardHistoryResponse>();
+    api.history.mockReturnValue(pending.asObservable());
+    component.setFilter('range', '7d');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('Loading availability history');
+    expect(fixture.nativeElement.textContent).not.toContain('50.00%');
+    pending.next({ ...history, summary: { ...statistics, uptime_percent: 12 } }); pending.complete();
+    await fixture.whenStable(); fixture.detectChanges();
+    expect(fixture.nativeElement.textContent).toContain('12.00%');
+  });
+
+  it('does not skip observation pages while the next page is still loading', async () => {
+    api.service.mockImplementation((_id: string, _serviceId: string, query: HistoryQuery) => of({ ...row, from: history.from, to: history.to, selected_event: null, intervals: [], outages: [], performance_buckets: [], performance_resolution: 'hour', pagination: { page: query.page ?? 1, limit: 100, total: 300, total_pages: 3 }, outage_pagination: { page: query.outage_page ?? 1, limit: 100, total: 0, total_pages: 0 } }));
+    component.openService('s1'); fixture.detectChanges(); await fixture.whenStable(); fixture.detectChanges();
+    const pending = new Subject<Record<string, unknown>>();
+    api.service.mockReturnValue(pending.asObservable());
+    const calls = api.service.mock.calls.length;
+    const buttons = () => Array.from(fixture.nativeElement.querySelectorAll('button')) as HTMLButtonElement[];
+    buttons().find(button => button.textContent === 'Next observations')!.click();
+    fixture.detectChanges();
+    expect(api.service.mock.calls.length).toBe(calls + 1);
+    expect(api.service).toHaveBeenLastCalledWith('d1', 's1', expect.objectContaining({ page: 2 }));
+    expect(buttons().some(button => button.textContent === 'Next observations')).toBe(false);
+    expect(fixture.nativeElement.textContent).toContain('Loading service history');
+    pending.next({ ...row, from: history.from, to: history.to, selected_event: null, intervals: [], outages: [], performance_buckets: [], performance_resolution: 'hour', pagination: { page: 2, limit: 100, total: 300, total_pages: 3 }, outage_pagination: { page: 1, limit: 100, total: 0, total_pages: 0 } });
+    pending.complete();
+    await fixture.whenStable();
+  });
+
   it('advances a sliding history window when refresh runs outside a custom range', async () => {
     expect(component.range()).not.toBe('custom');
     const before = component.rangeEnd();

@@ -89,12 +89,12 @@ export class HistoryPanelComponent {
   readonly historyError = signal(false);
   readonly eventsError = signal(false);
   readonly detailError = signal(false);
-  private readonly historySource = signal<{ dashboardId: string; account: number } | undefined>(undefined);
-  private readonly eventsSource = signal<{ dashboardId: string; account: number } | undefined>(undefined);
-  private readonly detailSource = signal<{ dashboardId: string; account: number; serviceId: string } | undefined>(undefined);
-  private readonly lastSuccessfulHistory = signal<{ dashboardId: string; account: number; data: DashboardHistoryResponse } | undefined>(undefined);
-  private readonly lastSuccessfulEvents = signal<{ dashboardId: string; account: number; data: DashboardEventsResponse } | undefined>(undefined);
-  private readonly lastSuccessfulDetail = signal<{ dashboardId: string; account: number; serviceId: string; data: ServiceHistoryResponse } | undefined>(undefined);
+  private readonly historySource = signal<{ dashboardId: string; account: number; key: string } | undefined>(undefined);
+  private readonly eventsSource = signal<{ dashboardId: string; account: number; key: string } | undefined>(undefined);
+  private readonly detailSource = signal<{ dashboardId: string; account: number; key: string } | undefined>(undefined);
+  private readonly lastSuccessfulHistory = signal<{ dashboardId: string; account: number; key: string; data: DashboardHistoryResponse } | undefined>(undefined);
+  private readonly lastSuccessfulEvents = signal<{ dashboardId: string; account: number; key: string; data: DashboardEventsResponse } | undefined>(undefined);
+  private readonly lastSuccessfulDetail = signal<{ dashboardId: string; account: number; key: string; data: ServiceHistoryResponse } | undefined>(undefined);
   readonly saving = signal(false);
   readonly settingsMessage = signal('');
   readonly draft = signal(new Dashboard());
@@ -117,45 +117,52 @@ export class HistoryPanelComponent {
       page: this.page(), limit: 100, sort: this.sort(), order: this.order() };
   });
   readonly history = rxResource({
-    params: () => this.rangeError() ? undefined : { id: this.dashboard().id, query: this.query(), account: this.auth.accountVersion() },
+    params: () => {
+      if (this.rangeError()) return undefined;
+      const query = this.query(); const range = this.range();
+      return { id: this.dashboard().id, query, account: this.auth.accountVersion(), key: this.historyKey(query, range) };
+    },
     stream: ({ params }) => {
       this.historyError.set(false);
       return this.historyService.history(params.id, params.query).pipe(
-        tap(data => this.rememberHistory(params.id, params.account, data)),
+        tap(data => this.remember(this.historySource, this.lastSuccessfulHistory, params.id, params.account, params.key, data)),
         catchError(() => { this.historyError.set(true); return of(undefined); }),
       );
     }, defaultValue: undefined as DashboardHistoryResponse | undefined,
   });
   readonly events = rxResource({
-    params: () => this.view() === 'events' && !this.rangeError() ? { id: this.dashboard().id, query: this.query(), account: this.auth.accountVersion() } : undefined,
+    params: () => {
+      if (this.view() !== 'events' || this.rangeError()) return undefined;
+      const query = this.query(); const range = this.range();
+      return { id: this.dashboard().id, query, account: this.auth.accountVersion(), key: this.historyKey(query, range) };
+    },
     stream: ({ params }) => {
       this.eventsError.set(false);
       return this.historyService.events(params.id, params.query).pipe(
-        tap(data => this.rememberEvents(params.id, params.account, data)),
+        tap(data => this.remember(this.eventsSource, this.lastSuccessfulEvents, params.id, params.account, params.key, data)),
         catchError(() => { this.eventsError.set(true); return of(undefined); }),
       );
     }, defaultValue: undefined as DashboardEventsResponse | undefined,
   });
   readonly detail = rxResource({
-    params: () => this.detailId() && !this.rangeError() ? { id: this.dashboard().id, serviceId: this.detailId()!, query: { ...this.query(), ...(this.selectedPeriod() ? { from: this.selectedPeriod()!.from, to: this.selectedPeriod()!.to } : {}), page: this.detailPage(), outage_page: this.detailOutagePage(), event_id: this.eventId() ?? undefined, state: undefined }, account: this.auth.accountVersion() } : undefined,
+    params: () => {
+      const serviceId = this.detailId();
+      if (!serviceId || this.rangeError()) return undefined;
+      const period = this.selectedPeriod();
+      const query = { ...this.query(), ...(period ? { from: period.from, to: period.to } : {}), page: this.detailPage(), outage_page: this.detailOutagePage(), event_id: this.eventId() ?? undefined, state: undefined };
+      return { id: this.dashboard().id, serviceId, query, account: this.auth.accountVersion(), key: this.detailKey(serviceId) };
+    },
     stream: ({ params }) => {
       this.detailError.set(false);
       return this.historyService.service(params.id, params.serviceId, params.query).pipe(
-        tap(data => this.rememberDetail(params.id, params.account, params.serviceId, data)),
+        tap(data => { if (params.serviceId === this.detailId()) this.remember(this.detailSource, this.lastSuccessfulDetail, params.id, params.account, params.key, data); }),
         catchError(() => { this.detailError.set(true); return of(undefined); }),
       );
     }, defaultValue: undefined as ServiceHistoryResponse | undefined,
   });
-  readonly displayedHistory = computed(() => this.stableValue(this.history.value(), this.historySource(), this.lastSuccessfulHistory()));
-  readonly displayedEvents = computed(() => this.stableValue(this.events.value(), this.eventsSource(), this.lastSuccessfulEvents()));
-  readonly displayedDetail = computed(() => {
-    const serviceId = this.detailId();
-    const source = this.detailSource();
-    const live = source?.dashboardId === this.dashboard().id && source.account === this.auth.accountVersion() && source.serviceId === serviceId ? this.detail.value() : undefined;
-    if (live) return live;
-    const previous = this.lastSuccessfulDetail();
-    return previous?.dashboardId === this.dashboard().id && previous.account === this.auth.accountVersion() && previous.serviceId === serviceId ? previous.data : undefined;
-  });
+  readonly displayedHistory = computed(() => this.stableValue(this.history.value(), this.historySource(), this.lastSuccessfulHistory(), this.historyKey(this.query(), this.range())));
+  readonly displayedEvents = computed(() => this.stableValue(this.events.value(), this.eventsSource(), this.lastSuccessfulEvents(), this.historyKey(this.query(), this.range())));
+  readonly displayedDetail = computed(() => this.stableValue(this.detail.value(), this.detailSource(), this.lastSuccessfulDetail(), this.detailId() ? this.detailKey(this.detailId()!) : ''));
   readonly pagination = computed(() => this.view() === 'events' ? this.displayedEvents()?.pagination : this.displayedHistory()?.pagination);
   readonly historyStale = computed(() => {
     const generated = this.displayedHistory()?.generated_at;
@@ -260,22 +267,21 @@ export class HistoryPanelComponent {
     effect(() => { this.refreshToken(); untracked(() => { if (this.range() !== 'custom') this.rangeEnd.set(Date.now()); this.retry(); }); });
   }
 
-  private stableValue<T>(live: T | undefined, source: { dashboardId: string; account: number } | undefined, previous: { dashboardId: string; account: number; data: T } | undefined): T | undefined {
+  private historyKey(query: HistoryQuery, range: string): string {
+    return JSON.stringify({ range, service_id: query.service_id ?? null, state: query.state ?? null, page: query.page ?? 1, limit: query.limit ?? 100, sort: query.sort ?? 'name', order: query.order ?? 'asc', from: range === 'custom' ? query.from ?? null : null, to: range === 'custom' ? query.to ?? null : null });
+  }
+  private detailKey(serviceId: string): string {
+    const period = this.selectedPeriod();
+    return JSON.stringify({ history: this.historyKey(this.query(), this.range()), serviceId, page: this.detailPage(), outagePage: this.detailOutagePage(), eventId: this.eventId(), periodFrom: period?.from ?? null, periodTo: period?.to ?? null });
+  }
+  private stableValue<T>(live: T | undefined, source: { dashboardId: string; account: number; key: string } | undefined, previous: { dashboardId: string; account: number; key: string; data: T } | undefined, key: string): T | undefined {
     const id = this.dashboard().id; const account = this.auth.accountVersion();
-    if (live && source?.dashboardId === id && source.account === account) return live;
-    return previous?.dashboardId === id && previous.account === account ? previous.data : undefined;
+    if (live && source?.dashboardId === id && source.account === account && source.key === key) return live;
+    return previous?.dashboardId === id && previous.account === account && previous.key === key ? previous.data : undefined;
   }
-  private rememberHistory(id: string, account: number, data: DashboardHistoryResponse): void {
+  private remember<T>(source: { set: (value: { dashboardId: string; account: number; key: string }) => void }, cache: { set: (value: { dashboardId: string; account: number; key: string; data: T }) => void }, id: string, account: number, key: string, data: T): void {
     if (account !== this.auth.accountVersion() || id !== this.dashboard().id) return;
-    const key = { dashboardId: id, account }; this.historySource.set(key); this.lastSuccessfulHistory.set({ ...key, data });
-  }
-  private rememberEvents(id: string, account: number, data: DashboardEventsResponse): void {
-    if (account !== this.auth.accountVersion() || id !== this.dashboard().id) return;
-    const key = { dashboardId: id, account }; this.eventsSource.set(key); this.lastSuccessfulEvents.set({ ...key, data });
-  }
-  private rememberDetail(id: string, account: number, serviceId: string, data: ServiceHistoryResponse): void {
-    if (account !== this.auth.accountVersion() || id !== this.dashboard().id || serviceId !== this.detailId()) return;
-    const key = { dashboardId: id, account, serviceId }; this.detailSource.set(key); this.lastSuccessfulDetail.set({ ...key, data });
+    const snapshot = { dashboardId: id, account, key }; source.set(snapshot); cache.set({ ...snapshot, data });
   }
   private forgetForeign(id: string, account: number): void {
     for (const slot of [this.historySource, this.eventsSource, this.detailSource, this.lastSuccessfulHistory, this.lastSuccessfulEvents, this.lastSuccessfulDetail]) {
