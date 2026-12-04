@@ -35,10 +35,13 @@ export class ServiceService extends BaseService {
     if (options.ids) params = params.set('ids', options.ids.join(','));
     if (options.text) params = params.set('text', options.text);
     params = params.set('page', options.page ?? 1).set('limit', options.limit ?? 100);
-    return this.http.get<ServiceListResponse>(this.url(dashboard), {
+    return this.http.get<ServiceListResponse | MonitoredService[]>(this.url(dashboard), {
       headers: this.headers(),
       params,
-    }).pipe(map(response => response.services.map(service => Object.assign(new MonitoredService(), service))));
+    }).pipe(map(response => {
+      const rows = Array.isArray(response) ? response : response?.services;
+      return (Array.isArray(rows) ? rows : []).map(service => Object.assign(new MonitoredService(), service));
+    }));
   }
 
   create(dashboard: Dashboard, service: MonitoredService) {

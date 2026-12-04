@@ -143,9 +143,11 @@ export class DashboardComponent {
               params.ids === null ? {} : {ids: params.ids.split(',').filter(Boolean)}
             )
             .pipe(
-              map(
-                (services): DashboardLoadResult => ({ dashboard, services, account: params.account })
-              ),
+              map((rows): DashboardLoadResult => ({
+                dashboard,
+                services: Array.isArray(rows) ? rows : [],
+                account: params.account,
+              })),
               tap(data => {
                 if (params.account !== this.auth.accountVersion()) return;
                 this.servicesStale.set(false); this.lastSuccessfulData.set(data); this.lastReload.set(Date.now());
@@ -191,10 +193,14 @@ export class DashboardComponent {
     return previous?.account === this.auth.accountVersion() && previous.dashboard.id === this.routeId.value() ? previous : undefined;
   });
   readonly loadedDashboard = () => this.currentData()?.dashboard;
-  readonly services = () => this.currentData()?.services ?? [];
+  readonly services = () => {
+    const rows = this.currentData()?.services;
+    return Array.isArray(rows) ? rows : [];
+  };
   readonly visibleServices = computed(() => {
+    const list = this.services();
     const ids = this.visibleServiceIds();
-    return ids ? ids.flatMap(id => this.services().filter(service => service.id === id)) : this.services().slice(0, 100);
+    return ids ? ids.flatMap(id => list.filter(service => service.id === id)) : list.slice(0, 100);
   });
   readonly selectedService = computed(() => {
     if (!this.settingsService.screenshots()) return null;

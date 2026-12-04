@@ -83,8 +83,10 @@ export class HomeComponent {
       if (!this.settingsService.editable()) untracked(() => this.editingId.set(null));
     });
     effect(() => {
+      // currentUrl is signal-backed; router.url is not, so returning to `/` while Home stays mounted would skip the redirect.
+      const atRoot = this.currentUrl() === '/';
       const dashboards = this.dashboards();
-      if (this.router.url === '/' && dashboards.length > 0) {
+      if (atRoot && dashboards.length > 0) {
         untracked(() => this.router.navigate(['/dashboards', dashboards[0].id]));
       }
     });

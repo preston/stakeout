@@ -25,6 +25,14 @@ describe('flat metadata API contracts', () => {
     expect(received[0]).toBeInstanceOf(MonitoredService); expect(received[0].id).toBe('service-101');
   });
 
+  it('normalizes a legacy bare service array into MonitoredService rows', () => {
+    const dashboard = Object.assign(new Dashboard(),{id:'d'}); const api = TestBed.inject(ServiceService);
+    let received: MonitoredService[] = [];
+    api.index(dashboard,false).subscribe(rows => {received = rows;});
+    http.expectOne(request => request.url === '/dashboards/d/services').flush([{id:'legacy',name:'Legacy'}]);
+    expect(received).toHaveLength(1); expect(received[0]).toBeInstanceOf(MonitoredService); expect(received[0].id).toBe('legacy');
+  });
+
   it('sends flat writable fields without old image bytes or metadata', () => {
     const dashboard = Object.assign(new Dashboard(),{id:'d',name:'Private',isPublic:false});
     const service = Object.assign(new MonitoredService(),{id:'s',name:'API',host:'example.test'});

@@ -1,7 +1,20 @@
+import { Component, signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { HomeComponent } from './home.component';
+import { provideHttpClient } from '@angular/common/http';
+import { provideRouter, Router } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
+import { provideNgToast } from 'ng-angular-popup';
+import { of } from 'rxjs';
 import { vi } from 'vitest';
+import { HomeComponent } from './home.component';
 import { appConfig } from '../../app.config';
+import { Dashboard } from '../../core/models/dashboard.model';
+import { DashboardService } from '../../core/services/dashboard.service';
+import { AuthService } from '../../core/services/auth.service';
+import { SettingsService } from '../../core/services/settings.service';
+
+@Component({ standalone: true, template: '' })
+class DashboardStubComponent {}
 
 describe('HomeComponent', () => {
   let component: HomeComponent;
@@ -40,4 +53,38 @@ describe('HomeComponent', () => {
     }
   });
 
+});
+
+describe('HomeComponent root redirect', () => {
+  it('sends logo / Dashboards navigation back to `/` to the first dashboard', async () => {
+    const dashboards = [
+      Object.assign(new Dashboard(), { id: 'd1', name: 'Alpha' }),
+      Object.assign(new Dashboard(), { id: 'd2', name: 'Beta' }),
+    ];
+    TestBed.configureTestingModule({
+      imports: [HomeComponent, DashboardStubComponent],
+      providers: [
+        provideHttpClient(),
+        provideNgToast(),
+        provideRouter([
+          { path: '', component: HomeComponent, children: [{ path: 'dashboards/:id', component: DashboardStubComponent }] },
+        ]),
+        { provide: DashboardService, useValue: { index: () => of(dashboards), formatErrorsTextFromResponse: () => '' } },
+        { provide: AuthService, useValue: { accountVersion: signal(0), can: () => false } },
+        { provide: SettingsService, useValue: { settings: signal({ dashboardOrder: 'asc' }), editable: signal(false), setEditable: vi.fn(), change: vi.fn() } },
+      ],
+    });
+
+    const harness = await RouterTestingHarness.create('/');
+    const router = TestBed.inject(Router);
+    await harness.fixture.whenStable();
+    expect(router.url).toBe('/dashboards/d1');
+
+    await harness.navigateByUrl('/dashboards/d2');
+    expect(router.url).toBe('/dashboards/d2');
+
+    await harness.navigateByUrl('/');
+    await harness.fixture.whenStable();
+    expect(router.url).toBe('/dashboards/d1');
+  });
 });

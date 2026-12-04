@@ -122,4 +122,14 @@ describe('DashboardComponent', () => {
     component.visibleServiceIds.set([]); component.sendScreenshotDemand(); expect(screenshotDemand).not.toHaveBeenCalled();
   });
 
+  it('treats a paginated services envelope as empty instead of crashing visibleServices', () => {
+    const dashboard = Object.assign(new Dashboard(), { id: 'dashboard-1' });
+    const envelope = { services: [{ id: 'service-1', http: true, http_preview: true }], pagination: { page: 1, limit: 100, total: 1, total_pages: 1 } };
+    component.dashboardData.set({ account: TestBed.inject(AuthService).accountVersion(), dashboard, services: envelope as unknown as MonitoredService[] });
+    expect(component.services()).toEqual([]);
+    expect(component.visibleServices()).toEqual([]);
+    expect(() => component.sendScreenshotDemand()).not.toThrow();
+    expect(screenshotDemand).not.toHaveBeenCalled();
+  });
+
 });
