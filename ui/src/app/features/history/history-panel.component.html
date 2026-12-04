@@ -25,9 +25,8 @@
     </select></label>
     <a class="btn btn-sm btn-outline-secondary" [href]="exportUrl()" [class.disabled]="!!rangeError()" download>{{ view() === 'events' ? 'Export events' : 'Export services' }} CSV</a>
   </div>
-  <p class="period-caption small text-body-secondary my-2">Times in {{ timezone }}. @if (!rangeError()) { {{ query().from | date:'medium' }} – {{ query().to | date:'medium' }} }</p>
   @if (rangeError()) { <p class="alert alert-warning" role="alert">{{ rangeError() }}</p> }
-  @if (dashboard().monitoring_enabled === false) { <p class="alert alert-secondary">Availability monitoring is paused. Paused time is excluded from uptime. Screenshot capture follows its own settings.</p> }
+  @if (dashboard().monitoring_enabled === false) { <p class="alert alert-secondary">Availability monitoring is paused.</p> }
   @if (historyStale()) { <p class="alert alert-secondary small" role="status">This history snapshot was last refreshed {{ history.value()?.generated_at | date:'medium' }}. Refresh to see recent observations. <button type="button" class="btn btn-sm btn-outline-secondary" (click)="retry()">Refresh history</button></p> }
   @if (historyError() || eventsError()) { <p class="alert alert-warning" role="alert">Could not load availability history. <button type="button" class="btn btn-sm btn-outline-secondary" (click)="retry()">Retry</button></p> }
   @if (history.value(); as data) {
@@ -37,7 +36,6 @@
       <div><span class="metric">{{ duration(data.summary.down_ms + data.summary.degraded_ms) }}</span><span>Observed disruption</span></div>
       <div class="status-counts">@for (item of counts(); track item.state) { <span [class]="'status-pill status-' + item.state">{{ item.count }} {{ item.state }}</span> }</div>
     </div>
-    @if ((data.summary.coverage_percent ?? 0) < 100) { <p class="small text-body-secondary">Partial coverage: unknown, paused, unretained time, and time before monitoring began are excluded from uptime.</p> }
     @if (view() === 'timeline') {
       <div class="legend d-flex align-items-center flex-wrap gap-2 my-3 small" aria-label="Availability legend">@for (state of states; track state) { <span [class]="'status-pill status-' + state">{{ state }}</span> }<span>· dotted: no retained history</span></div>
       <div class="timeline-list">
@@ -49,7 +47,6 @@
           </div>
         } @empty { <p class="empty-state text-body-secondary p-3">No services match these filters.</p> }
       </div>
-      <p class="small text-body-secondary">Each segment shows the most severe observed status, so brief disruptions remain visible. Select a segment for exact observations.</p>
     }
     @if (view() === 'services') {
       <div class="table-responsive"><table class="table table-hover service-history-table small">
@@ -77,7 +74,6 @@
     @if (view() === 'overview' && data.services.length === 0 && !history.isLoading()) { <p class="empty-state text-body-secondary p-3">No history yet. Monitoring will record availability from the first accepted check.</p> }
   } @else if (history.isLoading()) { <p class="text-body-secondary" role="status">Loading availability history…</p> }
   @if (view() === 'events') {
-    <p class="small text-body-secondary">Status filters apply to the event's resulting status.</p>
     <ol class="events-list">
       @for (event of events.value()?.events ?? []; track event.id) {
         <li [class.selected]="event.id === eventId()"><button type="button" (click)="openEvent(event)">
@@ -109,7 +105,6 @@
         <p>Monitoring began {{ service.history_started_at | date:'medium' }}. @if (service.availability_pruned_before) { History before {{ service.availability_pruned_before | date:'medium' }} was removed by retention. }</p>
         <app-history-timeline [buckets]="service.timeline" [label]="service.name + ' detailed availability'" (periodSelected)="selectDetailPeriod($event)" />
         <h3 class="h6 mt-4">Response time</h3>
-        <p class="small text-body-secondary">{{ service.performance_resolution === 'mixed' ? 'Hourly and daily' : service.performance_resolution === 'hour' ? 'Hourly' : 'Daily' }} summaries in UTC. Only retained performance data is shown. Solid lines show averages; dotted lines show minimum and maximum.</p>
         @if (chart().hasData) {
           <div class="response-chart">
             <span class="small text-body-secondary">{{ chart().max | number:'1.0-0' }} ms</span>
@@ -171,9 +166,7 @@
             }
           </div>
         }
-        <p class="small text-body-secondary">Availability runs continuously. Screenshots are captured only while a viewer displays previews with screen refresh enabled. The last successful preview and the current incident’s failure image are retained.</p>
         <details><summary>Advanced: history retention</summary>
-          <p>Leave a retention field blank to keep indefinitely. A positive number automatically deletes older records after that many days. Deletion is permanent. Open availability intervals and intervals crossing the cutoff are preserved.</p>
           <div class="settings-grid">
             <label>Hourly response summaries (days)<input class="form-control form-control-sm" type="number" min="1" step="1" placeholder="Keep indefinitely" [value]="draft().hourly_retention_days ?? ''" (change)="updateDraft('hourly_retention_days', $any($event.target).value)" /></label>
             <label>Daily response summaries (days)<input class="form-control form-control-sm" type="number" min="1" step="1" placeholder="Keep indefinitely" [value]="draft().daily_retention_days ?? ''" (change)="updateDraft('daily_retention_days', $any($event.target).value)" /></label>

@@ -85,8 +85,9 @@ export class HomeComponent {
     effect(() => {
       // currentUrl is signal-backed; router.url is not, so returning to `/` while Home stays mounted would skip the redirect.
       const atRoot = this.currentUrl() === '/';
+      const loading = this.dashboardsLoading();
       const dashboards = this.dashboards();
-      if (atRoot && dashboards.length > 0) {
+      if (atRoot && !loading && dashboards.length > 0) {
         untracked(() => this.router.navigate(['/dashboards', dashboards[0].id]));
       }
     });
@@ -194,8 +195,9 @@ export class HomeComponent {
             "It's service list has also been removed.",
             'Dashboard deleted'
           );
-          this.select(null);
+          const next = this.dashboards().find((row) => row.id !== d.id) ?? null;
           this.dashboardsResource.reload();
+          this.select(next);
         },
         error: (e) => {
           if (!this.toastErrorService.checkAccessDenied(e)) {

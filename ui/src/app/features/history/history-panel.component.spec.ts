@@ -55,7 +55,6 @@ describe('HistoryPanelComponent', () => {
     expect(component.view()).toBe('overview');
     expect(fixture.nativeElement.textContent).toContain('50.00%');
     expect(fixture.nativeElement.textContent).toContain('75.0%');
-    expect(fixture.nativeElement.textContent).toContain('Partial coverage');
     expect(api.history).toHaveBeenCalledWith('d1', expect.objectContaining({ limit: 100, page: 1 }));
   });
 

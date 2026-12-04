@@ -15,6 +15,7 @@ import { SettingsService } from './core/services/settings.service';
   styleUrl: './app.component.scss',
   standalone: true,
   imports: [RouterOutlet, RouterLink, RouterLinkActive, NgToastComponent],
+  host: { '(document:keydown.escape)': 'onKioskEscape()' },
 })
 export class AppComponent {
   protected readonly settingsService = inject(SettingsService);
@@ -42,6 +43,10 @@ export class AppComponent {
     effect(() => {
       if (this.kiosk()) untracked(() => this.settingsService.setEditable(false));
     });
+  }
+
+  onKioskEscape(): void {
+    if (this.kiosk()) this.exitKiosk();
   }
 
   exitKiosk(): void {

@@ -56,11 +56,8 @@ describe('HomeComponent', () => {
 });
 
 describe('HomeComponent root redirect', () => {
-  it('sends logo / Dashboards navigation back to `/` to the first dashboard', async () => {
-    const dashboards = [
-      Object.assign(new Dashboard(), { id: 'd1', name: 'Alpha' }),
-      Object.assign(new Dashboard(), { id: 'd2', name: 'Beta' }),
-    ];
+  function setup(rows: Dashboard[], api: Partial<DashboardService> = {}) {
+    const list = signal(rows);
     TestBed.configureTestingModule({
       imports: [HomeComponent, DashboardStubComponent],
       providers: [
@@ -69,11 +66,27 @@ describe('HomeComponent root redirect', () => {
         provideRouter([
           { path: '', component: HomeComponent, children: [{ path: 'dashboards/:id', component: DashboardStubComponent }] },
         ]),
-        { provide: DashboardService, useValue: { index: () => of(dashboards), formatErrorsTextFromResponse: () => '' } },
+        {
+          provide: DashboardService,
+          useValue: {
+            index: () => of(list()),
+            delete: (dashboard: Dashboard) => { list.set(list().filter((row) => row.id !== dashboard.id)); return of(dashboard); },
+            formatErrorsTextFromResponse: () => '',
+            ...api,
+          },
+        },
         { provide: AuthService, useValue: { accountVersion: signal(0), can: () => false } },
         { provide: SettingsService, useValue: { settings: signal({ dashboardOrder: 'asc' }), editable: signal(false), setEditable: vi.fn(), change: vi.fn() } },
       ],
     });
+    return list;
+  }
+
+  it('sends logo / Dashboards navigation back to `/` to the first dashboard', async () => {
+    setup([
+      Object.assign(new Dashboard(), { id: 'd1', name: 'Alpha' }),
+      Object.assign(new Dashboard(), { id: 'd2', name: 'Beta' }),
+    ]);
 
     const harness = await RouterTestingHarness.create('/');
     const router = TestBed.inject(Router);
@@ -86,5 +99,22 @@ describe('HomeComponent root redirect', () => {
     await harness.navigateByUrl('/');
     await harness.fixture.whenStable();
     expect(router.url).toBe('/dashboards/d1');
+  });
+
+  it('opens the next dashboard after deleting the current one', async () => {
+    setup([
+      Object.assign(new Dashboard(), { id: 'd1', name: 'Alpha' }),
+      Object.assign(new Dashboard(), { id: 'd2', name: 'Beta' }),
+    ]);
+
+    const harness = await RouterTestingHarness.create('/');
+    const router = TestBed.inject(Router);
+    await harness.fixture.whenStable();
+    expect(router.url).toBe('/dashboards/d1');
+
+    const home = harness.routeDebugElement!.componentInstance as HomeComponent;
+    home.delete(Object.assign(new Dashboard(), { id: 'd1', name: 'Alpha' }));
+    await harness.fixture.whenStable();
+    expect(router.url).toBe('/dashboards/d2');
   });
 });

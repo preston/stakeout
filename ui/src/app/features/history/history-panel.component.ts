@@ -71,7 +71,6 @@ export class HistoryPanelComponent {
   readonly editable = this.settings.editable;
   readonly views: HistoryView[] = ['overview', 'timeline', 'services', 'events'];
   readonly states: AvailabilityState[] = ['up', 'degraded', 'down', 'unknown', 'paused'];
-  readonly timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   readonly view = signal<HistoryView>('overview');
   readonly range = signal('24h');
   readonly rangeEnd = signal(Date.now());
