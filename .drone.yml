@@ -28,7 +28,7 @@ steps:
       dockerfile: ui/Dockerfile
       repo: p3000/stakeout-ui
       tags:
-        - ${DRONE_TAG}-linux-amd64
+        - "${DRONE_TAG}-linux-amd64"
       username:
         from_secret: docker_username
       password:
@@ -70,7 +70,7 @@ steps:
       dockerfile: ui/Dockerfile
       repo: p3000/stakeout-ui
       tags:
-        - ${DRONE_TAG}-linux-arm64
+        - "${DRONE_TAG}-linux-arm64"
       username:
         from_secret: docker_username
       password:
@@ -97,8 +97,8 @@ steps:
         from_secret: docker_username
       password:
         from_secret: docker_password
-      target: p3000/stakeout-ui:latest
-      template: p3000/stakeout-ui:latest-OS-ARCH
+      target: "p3000/stakeout-ui:latest"
+      template: "p3000/stakeout-ui:latest-OS-ARCH"
       platforms:
         - linux/amd64
         - linux/arm64
@@ -112,8 +112,8 @@ steps:
         from_secret: docker_username
       password:
         from_secret: docker_password
-      target: p3000/stakeout-ui:${DRONE_TAG}
-      template: p3000/stakeout-ui:${DRONE_TAG}-OS-ARCH
+      target: "p3000/stakeout-ui:${DRONE_TAG}"
+      template: "p3000/stakeout-ui:${DRONE_TAG}-OS-ARCH"
       platforms:
         - linux/amd64
         - linux/arm64
@@ -156,7 +156,7 @@ steps:
       dockerfile: server/Dockerfile
       repo: p3000/stakeout-server
       tags:
-        - ${DRONE_TAG}-linux-amd64
+        - "${DRONE_TAG}-linux-amd64"
       username:
         from_secret: docker_username
       password:
@@ -198,7 +198,7 @@ steps:
       dockerfile: server/Dockerfile
       repo: p3000/stakeout-server
       tags:
-        - ${DRONE_TAG}-linux-arm64
+        - "${DRONE_TAG}-linux-arm64"
       username:
         from_secret: docker_username
       password:
@@ -225,8 +225,8 @@ steps:
         from_secret: docker_username
       password:
         from_secret: docker_password
-      target: p3000/stakeout-server:latest
-      template: p3000/stakeout-server:latest-OS-ARCH
+      target: "p3000/stakeout-server:latest"
+      template: "p3000/stakeout-server:latest-OS-ARCH"
       platforms:
         - linux/amd64
         - linux/arm64
@@ -240,8 +240,8 @@ steps:
         from_secret: docker_username
       password:
         from_secret: docker_password
-      target: p3000/stakeout-server:${DRONE_TAG}
-      template: p3000/stakeout-server:${DRONE_TAG}-OS-ARCH
+      target: "p3000/stakeout-server:${DRONE_TAG}"
+      template: "p3000/stakeout-server:${DRONE_TAG}-OS-ARCH"
       platforms:
         - linux/amd64
         - linux/arm64
